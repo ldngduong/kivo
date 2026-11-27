@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/dist
+.env
+.env.*
+!.env.example
+api/.env
+api/.env.*
+!api/.env.example
+web/.env
+web/.env.*
+!web/.env.example
+**/*.log

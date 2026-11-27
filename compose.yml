@@ -1,0 +1,123 @@
+# MyWorkspace — single-owner personal workspace.
+#
+# Same-origin deployment: `web` (static build + reverse proxy) is published on 5179 and
+# forwards `/api` to `api`. Postgres and Redis are only reachable inside the
+# compose network, with loopback-only port mappings for local tooling.
+#
+# Usage:
+#   cp .env.example .env                 # fill in secrets
+#   docker compose --profile tools run --rm migrate   # apply migrations
+#   docker compose up -d --build                       # API + Postgres + Redis
+#   docker compose --profile web up -d --build         # …and the frontend
+#
+# Local development usually only needs the dependencies:
+#   docker compose up -d postgres redis
+
+name: myworkspace
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-myworkspace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-myworkspace}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5433}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --maxmemory-policy
+      - noeviction
+      # Sessions, verification codes and queue jobs must never be evicted silently.
+    volumes:
+      - redis-data:/data
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6380}:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+      target: runtime
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: '3002'
+      DATABASE_URL: postgresql://${POSTGRES_USER:-myworkspace}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-myworkspace}?schema=public
+      REDIS_URL: redis://redis:6379
+      # FRONTEND_URL and the rest come from .env via
+      # env_file; nothing is derived here so a comma-separated FRONTEND_URL
+      # stays intact.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - '3002'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3002/api/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # Controlled migration step: `docker compose --profile tools run --rm migrate`
+  migrate:
+    profiles: ['tools']
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+      target: tools
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-myworkspace}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-myworkspace}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ['npx', 'prisma', 'migrate', 'deploy']
+
+  web:
+    profiles: ['web']
+    build:
+      context: .
+      dockerfile: deploy/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '${WEB_PORT:-5179}:8080'
+
+volumes:
+  postgres-data:
+  redis-data:

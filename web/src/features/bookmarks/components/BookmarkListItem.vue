@@ -1,0 +1,168 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  ExternalLink,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  Copy,
+  RotateCw,
+  Check,
+} from 'lucide-vue-next'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import type { BookmarkDto, BookmarkCollectionDto } from '../types/bookmark.types'
+
+const props = defineProps<{
+  bookmark: BookmarkDto
+  collections?: BookmarkCollectionDto[]
+}>()
+
+const emit = defineEmits<{
+  edit: [bookmark: BookmarkDto]
+  delete: [id: string]
+  refresh: [id: string]
+  'select-tag': [tag: string]
+  'select-collection': [collectionId: string]
+}>()
+
+const { t } = useI18n()
+const copied = ref(false)
+
+function extractDomain(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+function openUrl() {
+  window.open(props.bookmark.url, '_blank', 'noopener,noreferrer')
+}
+
+async function copyUrl() {
+  try {
+    await navigator.clipboard.writeText(props.bookmark.url)
+    copied.value = true
+    setTimeout(() => {
+      copied.value = false
+    }, 2000)
+  } catch (err) {
+    console.error('Không thể sao chép liên kết:', err)
+  }
+}
+
+function getCollectionName(id: string | null) {
+  if (!id || !props.collections) return null
+  return props.collections.find((c) => c.id === id)?.name || null
+}
+</script>
+
+<template>
+  <div
+    class="rounded-lg bg-card p-3 border border-border/40 hover:border-border hover:shadow-xs transition-all select-none flex items-center justify-between gap-3 group cursor-pointer"
+    @click="openUrl"
+  >
+    <!-- Trái: Info (Title, Domain, Description) -->
+    <div class="flex items-center gap-3 min-w-0 flex-1">
+      <div class="min-w-0 flex-1 space-y-0.5">
+        <div class="flex items-center gap-2">
+          <h4 class="text-xs font-bold truncate text-foreground group-hover:text-primary transition-colors">
+            {{ bookmark.title || extractDomain(bookmark.url) }}
+          </h4>
+          <span class="text-[11px] text-muted-foreground truncate hidden sm:inline">
+            • {{ extractDomain(bookmark.url) }}
+          </span>
+        </div>
+        <p
+          v-if="bookmark.description"
+          class="text-[11px] text-muted-foreground truncate max-w-xl"
+        >
+          {{ bookmark.description }}
+        </p>
+      </div>
+    </div>
+
+    <!-- Giữa / Phải: Collection & Tags -->
+    <div class="flex items-center gap-2 shrink-0">
+      <!-- Collection badge -->
+      <span
+        v-if="bookmark.collectionId && getCollectionName(bookmark.collectionId)"
+        class="hidden md:inline-block rounded-md px-1.5 py-0.5 text-[10px] font-semibold bg-primary/10 text-primary hover:bg-primary/20 transition-colors truncate max-w-[120px] cursor-pointer"
+        @click.stop="emit('select-collection', bookmark.collectionId!)"
+      >
+        {{ getCollectionName(bookmark.collectionId) }}
+      </span>
+
+      <!-- Tags -->
+      <div class="hidden lg:flex items-center gap-1">
+        <span
+          v-for="tag in bookmark.tags.slice(0, 2)"
+          :key="tag"
+          class="rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-muted hover:bg-muted/80 transition-colors text-muted-foreground truncate max-w-[80px] cursor-pointer"
+          @click.stop="emit('select-tag', tag)"
+        >
+          #{{ tag }}
+        </span>
+      </div>
+
+      <!-- Action: Open icon -->
+      <button
+        type="button"
+        class="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+        :title="t('bookmarks.openInNewTab')"
+        @click.stop="openUrl"
+      >
+        <ExternalLink class="h-3.5 w-3.5" />
+      </button>
+
+      <!-- 3-dots Menu -->
+      <div @click.stop>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              class="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <MoreHorizontal class="h-3.5 w-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="w-44 rounded-lg">
+            <DropdownMenuItem @click="openUrl" class="cursor-pointer text-xs gap-2">
+              <ExternalLink class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ t('bookmarks.openInNewTab') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="copyUrl" class="cursor-pointer text-xs gap-2">
+              <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-500" />
+              <Copy v-else class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ copied ? t('bookmarks.copied') : t('bookmarks.copyLink') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="emit('refresh', bookmark.id)" class="cursor-pointer text-xs gap-2">
+              <RotateCw class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ t('bookmarks.refreshPreview') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem @click="emit('edit', bookmark)" class="cursor-pointer text-xs gap-2">
+              <Pencil class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ t('common.edit') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              @click="emit('delete', bookmark.id)"
+              class="cursor-pointer text-xs gap-2 text-destructive focus:text-destructive"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+              <span>{{ t('common.delete') }}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  </div>
+</template>

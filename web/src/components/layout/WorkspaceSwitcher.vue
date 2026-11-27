@@ -1,0 +1,342 @@
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  ChevronsUpDown,
+  Plus,
+  Check,
+  Trash2,
+  Pencil,
+  Loader2,
+  Settings2,
+  Layers,
+} from 'lucide-vue-next'
+import { useWorkspaceStore } from '@/stores/workspace.store'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from '@/components/ui/command'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+
+defineProps<{
+  isCollapsed?: boolean
+}>()
+
+const { t } = useI18n()
+const workspaceStore = useWorkspaceStore()
+
+// State cho Popover Combobox
+const isOpen = ref(false)
+
+// State cho Dialog tạo mới
+const isCreateOpen = ref(false)
+const newWorkspaceName = ref('')
+const isCreating = ref(false)
+
+// State cho Dialog quản lý/chỉnh sửa
+const isManageOpen = ref(false)
+const editingWorkspaceId = ref('')
+const editingWorkspaceName = ref('')
+const isUpdating = ref(false)
+const isDeleting = ref(false)
+
+onMounted(async () => {
+  if (!workspaceStore.isInitialized) {
+    await workspaceStore.fetchWorkspaces()
+  }
+})
+
+function handleSelectWorkspace(wsId: string) {
+  workspaceStore.switchWorkspace(wsId)
+  isOpen.value = false
+}
+
+function handleOpenCreate() {
+  isOpen.value = false
+  isCreateOpen.value = true
+}
+
+async function handleCreateWorkspace() {
+  if (!newWorkspaceName.value.trim() || isCreating.value) return
+  try {
+    isCreating.value = true
+    await workspaceStore.createWorkspace(newWorkspaceName.value.trim())
+    newWorkspaceName.value = ''
+    isCreateOpen.value = false
+  } catch (err) {
+    console.error('Lỗi khi tạo workspace:', err)
+  } finally {
+    isCreating.value = false
+  }
+}
+
+function openManageDialog(id: string, name: string) {
+  isOpen.value = false
+  editingWorkspaceId.value = id
+  editingWorkspaceName.value = name
+  isManageOpen.value = true
+}
+
+async function handleUpdateWorkspace() {
+  if (!editingWorkspaceName.value.trim() || isUpdating.value) return
+  try {
+    isUpdating.value = true
+    await workspaceStore.updateWorkspace(
+      editingWorkspaceId.value,
+      editingWorkspaceName.value.trim(),
+    )
+    isManageOpen.value = false
+  } catch (err) {
+    console.error('Lỗi khi cập nhật workspace:', err)
+  } finally {
+    isUpdating.value = false
+  }
+}
+
+async function handleDeleteWorkspace() {
+  if (workspaceStore.workspaces.length <= 1) {
+    alert(t('workspace.manageDialog.deleteSingleError'))
+    return
+  }
+  if (!confirm(t('workspace.manageDialog.deleteConfirm', { name: editingWorkspaceName.value }))) {
+    return
+  }
+  try {
+    isDeleting.value = true
+    await workspaceStore.deleteWorkspace(editingWorkspaceId.value)
+    isManageOpen.value = false
+  } catch (err) {
+    console.error('Lỗi khi xóa workspace:', err)
+  } finally {
+    isDeleting.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="px-2 py-1.5">
+    <!-- Popover Combobox chọn Workspace -->
+    <Popover v-model:open="isOpen">
+      <PopoverTrigger as-child>
+        <button
+          type="button"
+          role="combobox"
+          :aria-expanded="isOpen"
+          class="w-full flex items-center gap-2 rounded-lg border border-border/40 bg-background/50 hover:bg-accent/60 p-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+          :class="isCollapsed ? 'justify-center' : 'justify-between'"
+        >
+          <!-- Khi thu nhỏ sidebar: hiển thị icon Layers trung tính -->
+          <Layers v-if="isCollapsed" class="h-4 w-4 text-muted-foreground shrink-0" />
+
+          <!-- Tên Workspace khi mở rộng -->
+          <span v-else class="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+            {{ workspaceStore.currentWorkspace?.name || t('workspace.switcher.defaultTitle') }}
+          </span>
+
+          <!-- Mũi tên Combobox khi mở rộng -->
+          <ChevronsUpDown
+            v-if="!isCollapsed"
+            class="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-60"
+          />
+        </button>
+      </PopoverTrigger>
+
+      <PopoverContent
+        align="start"
+        :side="isCollapsed ? 'right' : 'bottom'"
+        class="w-60 p-0 rounded-lg shadow-md"
+      >
+        <Command>
+          <CommandInput
+            :placeholder="t('workspace.switcher.searchPlaceholder')"
+            class="h-8 text-xs"
+          />
+          <CommandEmpty class="py-3 text-center text-xs text-muted-foreground">
+            {{ t('workspace.switcher.empty') }}
+          </CommandEmpty>
+
+          <CommandList class="max-h-56 overflow-y-auto p-1">
+            <CommandGroup :heading="t('workspace.switcher.heading')">
+              <CommandItem
+                v-for="ws in workspaceStore.workspaces"
+                :key="ws.id"
+                :value="ws.name"
+                class="flex items-center justify-between text-xs px-2 py-1.5 rounded-md cursor-pointer"
+                :class="ws.id === workspaceStore.currentWorkspaceId ? 'bg-primary/10 text-primary font-medium' : ''"
+                @select="() => handleSelectWorkspace(ws.id)"
+              >
+                <span class="truncate">{{ ws.name }}</span>
+
+                <div class="flex items-center gap-1 shrink-0 ml-2">
+                  <button
+                    type="button"
+                    class="p-0.5 hover:bg-accent rounded text-muted-foreground hover:text-foreground opacity-60 hover:opacity-100 transition-opacity cursor-pointer"
+                    :title="t('workspace.switcher.manageTooltip')"
+                    @click.stop="openManageDialog(ws.id, ws.name)"
+                  >
+                    <Settings2 class="h-3 w-3" />
+                  </button>
+                  <Check
+                    v-if="ws.id === workspaceStore.currentWorkspaceId"
+                    class="h-3.5 w-3.5 text-primary ml-0.5"
+                  />
+                </div>
+              </CommandItem>
+            </CommandGroup>
+          </CommandList>
+
+          <CommandSeparator class="my-0" />
+
+          <!-- Nút Tạo mới -->
+          <div class="p-1">
+            <button
+              type="button"
+              class="w-full flex items-center gap-2 text-xs text-primary font-medium px-2 py-1.5 rounded-md hover:bg-accent/60 transition-colors cursor-pointer"
+              @click="handleOpenCreate"
+            >
+              <Plus class="h-3.5 w-3.5" />
+              <span>{{ t('workspace.switcher.createButton') }}</span>
+            </button>
+          </div>
+        </Command>
+      </PopoverContent>
+    </Popover>
+
+    <!-- Dialog Tạo Workspace mới -->
+    <Dialog v-model:open="isCreateOpen">
+      <DialogContent class="sm:max-w-[400px] rounded-lg">
+        <DialogHeader>
+          <DialogTitle class="text-sm font-semibold">
+            {{ t('workspace.createDialog.title') }}
+          </DialogTitle>
+          <DialogDescription class="text-xs">
+            {{ t('workspace.createDialog.description') }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form @submit.prevent="handleCreateWorkspace" class="space-y-4 py-2">
+          <div class="space-y-1.5">
+            <Label for="workspace-name" class="text-xs">
+              {{ t('workspace.createDialog.nameLabel') }}
+            </Label>
+            <Input
+              id="workspace-name"
+              v-model="newWorkspaceName"
+              :placeholder="t('workspace.createDialog.namePlaceholder')"
+              maxlength="80"
+              class="h-9 text-xs rounded-lg"
+              auto-focus
+            />
+          </div>
+
+          <DialogFooter class="flex items-center justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="text-xs rounded-lg"
+              @click="isCreateOpen = false"
+            >
+              {{ t('workspace.createDialog.cancel') }}
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              class="text-xs rounded-lg"
+              :disabled="!newWorkspaceName.trim() || isCreating"
+            >
+              <Loader2 v-if="isCreating" class="h-3.5 w-3.5 animate-spin mr-1.5" />
+              <span>{{ t('workspace.createDialog.submit') }}</span>
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
+    <!-- Dialog Quản lý / Đổi tên / Xóa Workspace -->
+    <Dialog v-model:open="isManageOpen">
+      <DialogContent class="sm:max-w-[400px] rounded-lg">
+        <DialogHeader>
+          <DialogTitle class="text-sm font-semibold">
+            {{ t('workspace.manageDialog.title') }}
+          </DialogTitle>
+          <DialogDescription class="text-xs">
+            {{ t('workspace.manageDialog.description') }}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form @submit.prevent="handleUpdateWorkspace" class="space-y-4 py-2">
+          <div class="space-y-1.5">
+            <Label for="edit-workspace-name" class="text-xs">
+              {{ t('workspace.manageDialog.nameLabel') }}
+            </Label>
+            <Input
+              id="edit-workspace-name"
+              v-model="editingWorkspaceName"
+              maxlength="80"
+              class="h-9 text-xs rounded-lg"
+            />
+          </div>
+
+          <DialogFooter class="flex items-center justify-between gap-2 pt-2">
+            <!-- Nút xóa workspace -->
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="text-xs text-destructive hover:text-destructive hover:bg-destructive/10 rounded-lg gap-1.5"
+              :disabled="workspaceStore.workspaces.length <= 1 || isDeleting"
+              @click="handleDeleteWorkspace"
+            >
+              <Loader2 v-if="isDeleting" class="h-3.5 w-3.5 animate-spin" />
+              <Trash2 v-else class="h-3.5 w-3.5" />
+              <span>{{ t('workspace.manageDialog.deleteButton') }}</span>
+            </Button>
+
+            <div class="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="text-xs rounded-lg"
+                @click="isManageOpen = false"
+              >
+                {{ t('workspace.manageDialog.cancel') }}
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                class="text-xs rounded-lg"
+                :disabled="!editingWorkspaceName.trim() || isUpdating"
+              >
+                <Loader2 v-if="isUpdating" class="h-3.5 w-3.5 animate-spin mr-1.5" />
+                <Pencil v-else class="h-3.5 w-3.5 mr-1.5" />
+                <span>{{ t('workspace.manageDialog.saveButton') }}</span>
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </div>
+</template>
