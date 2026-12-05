@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Trash2, Pencil, Check, X, Loader2, KanbanSquare } from 'lucide-vue-next'
 import {
@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useCreateBoard, useDeleteBoard, useUpdateBoard } from '../mutations/task.mutations'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import type { BoardDto } from '../types/task.types'
@@ -28,6 +29,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const createMutation = useCreateBoard()
 const updateMutation = useUpdateBoard()
@@ -38,9 +40,21 @@ const editingId = ref<string | null>(null)
 const editingName = ref('')
 const errorMessage = ref('')
 
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      newBoardName.value = ''
+      editingId.value = null
+      editingName.value = ''
+      errorMessage.value = ''
+    }
+  },
+)
+
 async function handleCreate() {
   const name = newBoardName.value.trim()
-  if (!name) return
+  if (!name || createMutation.isPending.value) return
   errorMessage.value = ''
   try {
     const created = await createMutation.mutateAsync({ name })
@@ -64,7 +78,7 @@ function cancelEdit() {
 
 async function saveEdit(id: string) {
   const name = editingName.value.trim()
-  if (!name) return
+  if (!name || updateMutation.isPending.value) return
   errorMessage.value = ''
   try {
     await updateMutation.mutateAsync({ id, input: { name } })
@@ -75,11 +89,18 @@ async function saveEdit(id: string) {
 }
 
 async function handleDelete(board: BoardDto) {
+  if (deleteMutation.isPending.value) return
   if (props.boards.length <= 1) {
     errorMessage.value = t('tasks.boards.cannotDeleteLast')
     return
   }
-  if (!confirm(t('tasks.boards.deleteConfirm', { name: board.name }))) return
+  const confirmed = await confirm({
+    title: t('tasks.boards.deleteTitle'),
+    description: t('tasks.boards.deleteConfirm', { name: board.name }),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   errorMessage.value = ''
   try {
     await deleteMutation.mutateAsync(board.id)

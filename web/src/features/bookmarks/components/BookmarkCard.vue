@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { copyToClipboard } from '@/lib/clipboard'
 import {
   AlertCircle,
   Bell,
@@ -55,20 +56,32 @@ function extractDomain(url: string) {
   }
 }
 
+const imageFailed = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(
+  () => props.bookmark.imageUrl,
+  () => {
+    imageFailed.value = false
+  },
+)
+
+onUnmounted(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
+
 function openUrl() {
   window.open(props.bookmark.url, '_blank', 'noopener,noreferrer')
 }
 
 async function copyUrl() {
-  try {
-    await navigator.clipboard.writeText(props.bookmark.url)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch (err) {
-    console.error('Không thể sao chép liên kết:', err)
-  }
+  const ok = await copyToClipboard(props.bookmark.url)
+  if (!ok) return
+  copied.value = true
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
+    copied.value = false
+  }, 2000)
 }
 
 function getCollectionName(id: string | null) {
@@ -85,15 +98,15 @@ function getCollectionName(id: string | null) {
     <div class="space-y-2.5">
       <!-- Ảnh bìa xem trước hoặc shimmer PENDING -->
       <div
-        v-if="bookmark.imageUrl"
+        v-if="bookmark.imageUrl && !imageFailed"
         class="h-32 w-full rounded-md overflow-hidden bg-muted/40 border border-border/20 shrink-0"
       >
         <img
           :src="bookmark.imageUrl"
-          :alt="bookmark.title || 'Bookmark preview'"
+          :alt="bookmark.title || t('nav.bookmarks')"
           class="h-full w-full object-cover group-hover:scale-102 transition-transform duration-300"
           loading="lazy"
-          @error="(e: any) => (e.target.style.display = 'none')"
+          @error="imageFailed = true"
         />
       </div>
       <div

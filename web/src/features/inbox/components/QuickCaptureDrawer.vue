@@ -44,9 +44,12 @@ const router = useRouter()
 const queryClient = useQueryClient()
 const workspaceStore = useWorkspaceStore()
 
+const isMac =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+
 const draftText = ref('')
 const isSaving = ref(false)
-const busyId = ref<string | null>(null)
+const busyIds = ref<Set<string>>(new Set())
 const errorMsg = ref('')
 
 const { data: inboxRes, isLoading } = useQuery({
@@ -70,8 +73,29 @@ watch(
   },
 )
 
+function extractSafeHttpUrl(text: string): string | undefined {
+  const match = /https?:\/\/[^\s<>()]+/i.exec(text)
+  if (!match?.[0]) return undefined
+  const trimmed = match[0].replace(/[.,;:!?'"]+$/, '')
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    if (parsed.username || parsed.password) return undefined
+    return parsed.toString()
+  } catch {
+    return undefined
+  }
+}
+
 function hasUrl(item: InboxItemDto): boolean {
-  return Boolean(item.url || /https?:\/\/[^\s]+/i.test(item.content))
+  return Boolean(item.url || extractSafeHttpUrl(item.content))
+}
+
+function markBusy(id: string, busy: boolean) {
+  const next = new Set(busyIds.value)
+  if (busy) next.add(id)
+  else next.delete(id)
+  busyIds.value = next
 }
 
 async function handleCapture() {
@@ -80,8 +104,7 @@ async function handleCapture() {
   isSaving.value = true
   errorMsg.value = ''
   try {
-    const match = /https?:\/\/[^\s<>()]+/i.exec(content)
-    await createInboxItem({ content, url: match?.[0] })
+    await createInboxItem({ content, url: extractSafeHttpUrl(content) })
     draftText.value = ''
     await queryClient.invalidateQueries({ queryKey: ['inbox'] })
   } catch (err) {
@@ -92,14 +115,20 @@ async function handleCapture() {
 }
 
 async function handleConvert(item: InboxItemDto, target: 'TASK' | 'BOOKMARK' | 'NOTE') {
-  busyId.value = item.id
+  if (busyIds.value.has(item.id)) return
+  markBusy(item.id, true)
   errorMsg.value = ''
   try {
     const converted = await convertInboxItem(item.id, target)
-    await queryClient.invalidateQueries({ queryKey: ['inbox'] })
-    await queryClient.invalidateQueries({ queryKey: ['tasks'] })
-    await queryClient.invalidateQueries({ queryKey: ['bookmarks'] })
-    await queryClient.invalidateQueries({ queryKey: ['notes'] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['inbox'] }),
+      queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+      queryClient.invalidateQueries({ queryKey: ['agenda'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmark-collections'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmark-tags'] }),
+      queryClient.invalidateQueries({ queryKey: ['notes'] }),
+    ])
     if (converted.convertedId) {
       emit('update:open', false)
       if (target === 'TASK') {
@@ -113,12 +142,13 @@ async function handleConvert(item: InboxItemDto, target: 'TASK' | 'BOOKMARK' | '
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
   } finally {
-    busyId.value = null
+    markBusy(item.id, false)
   }
 }
 
 async function handleDelete(id: string) {
-  busyId.value = id
+  if (busyIds.value.has(id)) return
+  markBusy(id, true)
   errorMsg.value = ''
   try {
     await deleteInboxItem(id)
@@ -126,14 +156,14 @@ async function handleDelete(id: string) {
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
   } finally {
-    busyId.value = null
+    markBusy(id, false)
   }
 }
 </script>
 
 <template>
   <Dialog :open="open" @update:open="(v) => emit('update:open', v)">
-    <DialogContent class="sm:max-w-lg max-h-[85vh] flex flex-col gap-3 rounded-xl">
+    <DialogContent class="sm:max-w-lg max-h-[85dvh] flex flex-col gap-3 rounded-xl">
       <DialogHeader>
         <DialogTitle class="flex items-center gap-2 text-base font-bold">
           <Inbox class="h-4 w-4 text-primary" />
@@ -156,7 +186,9 @@ async function handleDelete(id: string) {
           @keydown.meta.enter.prevent="handleCapture"
         />
         <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] text-muted-foreground">Ctrl+Enter • Alt+N</span>
+          <span class="text-[11px] text-muted-foreground">
+            {{ isMac ? '⌘+Enter • ⌥+N' : 'Ctrl+Enter • Alt+N' }}
+          </span>
           <Button
             type="button"
             size="sm"
@@ -198,7 +230,7 @@ async function handleDelete(id: string) {
                 variant="outline"
                 size="sm"
                 class="h-6.5 px-2 text-[11px] gap-1"
-                :disabled="busyId === item.id"
+                :disabled="busyIds.has(item.id)"
                 @click="handleConvert(item, 'TASK')"
               >
                 <CheckSquare class="h-3 w-3" />
@@ -210,7 +242,7 @@ async function handleDelete(id: string) {
                 variant="outline"
                 size="sm"
                 class="h-6.5 px-2 text-[11px] gap-1"
-                :disabled="busyId === item.id"
+                :disabled="busyIds.has(item.id)"
                 @click="handleConvert(item, 'BOOKMARK')"
               >
                 <Bookmark class="h-3 w-3" />
@@ -221,7 +253,7 @@ async function handleDelete(id: string) {
                 variant="outline"
                 size="sm"
                 class="h-6.5 px-2 text-[11px] gap-1"
-                :disabled="busyId === item.id"
+                :disabled="busyIds.has(item.id)"
                 @click="handleConvert(item, 'NOTE')"
               >
                 <FileText class="h-3 w-3" />
@@ -232,11 +264,13 @@ async function handleDelete(id: string) {
               type="button"
               variant="ghost"
               size="icon"
+              :aria-label="t('common.delete')"
               class="h-6.5 w-6.5 text-muted-foreground hover:text-destructive"
-              :disabled="busyId === item.id"
+              :disabled="busyIds.has(item.id)"
               @click="handleDelete(item.id)"
             >
-              <Trash2 class="h-3 w-3" />
+              <Loader2 v-if="busyIds.has(item.id)" class="h-3 w-3 animate-spin" />
+              <Trash2 v-else class="h-3 w-3" />
             </Button>
           </div>
         </div>

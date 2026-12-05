@@ -11,6 +11,7 @@ import {
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
+  X,
 } from 'lucide-vue-next'
 import { useUiStore } from '@/stores/ui.store'
 import WorkspaceSwitcher from './WorkspaceSwitcher.vue'
@@ -93,18 +94,34 @@ function isCurrentRoute(path: string) {
           kivo.
         </span>
 
+        <!-- Nút đóng trên Mobile Drawer -->
+        <Button
+          v-if="mobile"
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="h-7 w-7 text-muted-foreground hover:text-foreground"
+          :title="t('common.cancel')"
+          :aria-label="t('common.cancel')"
+          @click="emit('navigate')"
+        >
+          <X class="h-4 w-4" />
+        </Button>
+
         <!-- Nút Toggle thu nhỏ / mở rộng Sidebar -->
         <Button
-          v-if="!mobile"
+          v-else
+          type="button"
           variant="ghost"
           size="icon"
           class="h-7 w-7 text-muted-foreground hover:text-foreground"
           :title="isCollapsed ? t('nav.expand') : t('nav.collapse')"
+          :aria-label="isCollapsed ? t('nav.expand') : t('nav.collapse')"
           @click="uiStore.toggleSidebar()"
         >
           <PanelLeftOpen v-if="isCollapsed" class="h-4 w-4" />
           <PanelLeftClose v-else class="h-4 w-4" />
-          <span class="sr-only">{{ isCollapsed ? 'Expand' : 'Collapse' }}</span>
+          <span class="sr-only">{{ isCollapsed ? t('nav.expand') : t('nav.collapse') }}</span>
         </Button>
       </div>
 

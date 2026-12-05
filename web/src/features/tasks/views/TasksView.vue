@@ -10,7 +10,7 @@ import {
   KanbanSquare,
   Clock,
   Tag,
-  SlidersHorizontal,
+  Plus,
   X,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -23,12 +23,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import PaginationBar from '@/components/common/PaginationBar.vue'
+import BoardSwitcher from '../components/BoardSwitcher.vue'
 import KanbanBoard from '../components/KanbanBoard.vue'
 import TaskTimeline from '../components/TaskTimeline.vue'
 import TaskFormDialog from '../components/TaskFormDialog.vue'
 import ArchivedTasksDialog from '../components/ArchivedTasksDialog.vue'
 import LabelManagerDialog from '../components/LabelManagerDialog.vue'
-import BoardManagerDialog from '../components/BoardManagerDialog.vue'
 import ReminderFormDialog from '@/features/reminders/components/ReminderFormDialog.vue'
 import { getTask } from '../api/tasks.api'
 import { useWorkspaceStore } from '@/stores/workspace.store'
@@ -42,6 +42,7 @@ import {
 } from '../mutations/task.mutations'
 import { useBookmarks } from '@/features/bookmarks/queries/bookmark.queries'
 import { useCreateReminder } from '@/features/reminders/mutations/reminder.mutations'
+import { getApiErrorMessage } from '@/lib/api/api-error'
 import type {
   TaskDto,
   TaskDueFilter,
@@ -59,15 +60,21 @@ const workspaceStore = useWorkspaceStore()
 watch(
   () => route.query.workspaceId,
   (wsId) => {
-    if (typeof wsId === 'string' && wsId && wsId !== workspaceStore.currentWorkspaceId) {
-      workspaceStore.switchWorkspace(wsId)
+    if (typeof wsId === 'string' && wsId) {
+      if (wsId !== workspaceStore.currentWorkspaceId) {
+        workspaceStore.switchWorkspace(wsId)
+      }
+      const { workspaceId: _ignored, ...rest } = route.query
+      void router.replace({ query: rest })
     }
   },
   { immediate: true },
 )
 
+const boardSwitcherRef = ref<InstanceType<typeof BoardSwitcher> | null>(null)
+
 // Lấy danh sách Boards, Labels, và Bookmarks của workspace
-const { data: boards, isLoading: isBoardsLoading } = useBoards()
+const { data: boards, isLoading: isBoardsLoading, isError: isBoardsError } = useBoards()
 const { data: labelsData } = useLabels()
 const labels = computed(() => labelsData.value || [])
 
@@ -94,6 +101,15 @@ const priorityFilter = ref<'ALL' | TaskPriority>('ALL')
 const labelFilter = ref<string>('ALL')
 const dueFilter = ref<'ALL' | TaskDueFilter>('ALL')
 const page = ref(1)
+const rollbackNonce = ref(0)
+const actionError = ref('')
+
+// Reset bộ lọc nhãn nếu nhãn đang lọc bị xóa
+watch(labels, (list) => {
+  if (labelFilter.value !== 'ALL' && !list.some((l) => l.id === labelFilter.value)) {
+    labelFilter.value = 'ALL'
+  }
+})
 
 const hasActiveFilters = computed(
   () =>
@@ -131,7 +147,7 @@ const queryParams = computed<TasksQueryParams>(() => ({
 }))
 
 // Lấy danh sách Tasks từ server
-const { data: tasksResponse, isLoading: isTasksLoading } = useTasks(queryParams)
+const { data: tasksResponse, isLoading: isTasksLoading, isError: isTasksError } = useTasks(queryParams)
 const tasks = computed(() => tasksResponse.value?.data || [])
 const tasksMeta = computed(() => tasksResponse.value?.meta)
 
@@ -143,11 +159,10 @@ const moveTaskMutation = useMoveTask()
 const archiveTaskMutation = useArchiveTask()
 const createReminderMutation = useCreateReminder()
 
-// Modal Form, Archive, Labels, Boards & Quick Reminder State
+// Modal Form, Archive, Labels & Quick Reminder State
 const isFormOpen = ref(false)
 const isArchivedOpen = ref(false)
 const isLabelsOpen = ref(false)
-const isBoardsOpen = ref(false)
 const isReminderDialogOpen = ref(false)
 const reminderTargetTask = ref<TaskDto | null>(null)
 const taskToEdit = ref<TaskDto | null>(null)
@@ -160,12 +175,14 @@ const activeTaskToEdit = computed(() => {
 })
 
 function openCreateModal(columnId?: string) {
+  actionError.value = ''
   taskToEdit.value = null
   defaultColumnId.value = columnId
   isFormOpen.value = true
 }
 
 function openEditModal(task: TaskDto) {
+  actionError.value = ''
   taskToEdit.value = task
   defaultColumnId.value = task.columnId
   isFormOpen.value = true
@@ -195,8 +212,10 @@ watch(
     isFormOpen.value = false
     isArchivedOpen.value = false
     isLabelsOpen.value = false
-    isBoardsOpen.value = false
+    isReminderDialogOpen.value = false
+    reminderTargetTask.value = null
     taskToEdit.value = null
+    actionError.value = ''
     clearFilters()
     page.value = 1
   },
@@ -210,8 +229,8 @@ watch(
     if (
       !taskIdQuery ||
       typeof taskIdQuery !== 'string' ||
-      isFormOpen.value ||
-      openingTaskId.value === taskIdQuery
+      openingTaskId.value === taskIdQuery ||
+      (isFormOpen.value && taskToEdit.value?.id === taskIdQuery)
     ) {
       return
     }
@@ -228,8 +247,7 @@ watch(
           activeBoardId.value = fetched.boardId
         }
         openEditModal(fetched)
-      } catch (err) {
-        console.warn('Không thể mở task từ liên kết:', err)
+      } catch {
         const { taskId: _ignored, ...rest } = route.query
         void router.replace({ query: rest })
       } finally {
@@ -243,7 +261,7 @@ watch(
 watch(isFormOpen, (open) => {
   if (!open && route.query.taskId) {
     const { taskId: _ignored, ...rest } = route.query
-    router.replace({ query: rest })
+    void router.replace({ query: rest })
   }
 })
 
@@ -309,13 +327,22 @@ async function handleFormSubmit(
 }
 
 function handleUpdateTimelineDates(taskId: string, dates: { startAt: string; dueAt: string }) {
-  updateTaskMutation.mutate({
-    id: taskId,
-    input: { startAt: dates.startAt, dueAt: dates.dueAt },
-  })
+  actionError.value = ''
+  updateTaskMutation.mutate(
+    {
+      id: taskId,
+      input: { startAt: dates.startAt, dueAt: dates.dueAt },
+    },
+    {
+      onError: (err) => {
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 
 function handleToggleComplete(task: TaskDto) {
+  actionError.value = ''
   updateTaskMutation.mutate(
     {
       id: task.id,
@@ -327,11 +354,15 @@ function handleToggleComplete(task: TaskDto) {
           taskToEdit.value = updated
         }
       },
+      onError: (err) => {
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
     },
   )
 }
 
 function handleUpdateImage(taskId: string, imageUrl: string | null) {
+  actionError.value = ''
   updateTaskMutation.mutate(
     {
       id: taskId,
@@ -343,16 +374,29 @@ function handleUpdateImage(taskId: string, imageUrl: string | null) {
           taskToEdit.value = updated
         }
       },
+      onError: (err) => {
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
     },
   )
 }
 
 function handleDeleteTask(taskId: string) {
-  deleteTaskMutation.mutate(taskId)
+  actionError.value = ''
+  deleteTaskMutation.mutate(taskId, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
 }
 
 function handleArchiveTask(taskId: string) {
-  archiveTaskMutation.mutate(taskId)
+  actionError.value = ''
+  archiveTaskMutation.mutate(taskId, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
 }
 
 function handleMoveTask(payload: {
@@ -362,58 +406,42 @@ function handleMoveTask(payload: {
   afterTaskId?: string
   beforeTaskId?: string
 }) {
-  moveTaskMutation.mutate({
-    id: payload.taskId,
-    input: {
-      columnId: payload.targetColumnId,
-      index: payload.newIndex,
-      afterTaskId: payload.afterTaskId,
-      beforeTaskId: payload.beforeTaskId,
+  actionError.value = ''
+  moveTaskMutation.mutate(
+    {
+      id: payload.taskId,
+      input: {
+        columnId: payload.targetColumnId,
+        index: payload.newIndex,
+        afterTaskId: payload.afterTaskId,
+        beforeTaskId: payload.beforeTaskId,
+      },
     },
-  })
+    {
+      onError: (err) => {
+        rollbackNonce.value += 1
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 </script>
 
 <template>
   <div class="h-full flex flex-col space-y-3">
-    <!-- Thanh điều khiển trên cùng: Chọn Board, Tìm kiếm, Chuyển View, Labels, Kho lưu trữ -->
+    <!-- Thanh điều khiển trên cùng: Combobox chọn Board, Tìm kiếm, Chuyển View, Labels, Kho lưu trữ -->
     <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-2.5">
       <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-        <!-- Bộ chọn Board (Multi-Board) -->
-        <div v-if="boards && boards.length > 0" class="flex items-center gap-1">
-          <Select
-            :model-value="currentBoard?.id || ''"
-            @update:model-value="(val) => { if (typeof val === 'string') activeBoardId = val }"
-          >
-            <SelectTrigger class="h-9 text-xs font-semibold rounded-lg min-w-[140px] max-w-[200px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem
-                v-for="b in boards"
-                :key="b.id"
-                :value="b.id"
-                class="text-xs cursor-pointer"
-              >
-                {{ b.name }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            class="h-9 w-9 rounded-lg shrink-0"
-            :title="t('tasks.boards.title')"
-            @click="isBoardsOpen = true"
-          >
-            <SlidersHorizontal class="h-3.5 w-3.5 text-muted-foreground" />
-          </Button>
-        </div>
+        <!-- Combobox chọn / tạo / quản lý Board (giống WorkspaceSwitcher) -->
+        <BoardSwitcher
+          ref="boardSwitcherRef"
+          :boards="boards || []"
+          :active-board-id="currentBoard?.id || ''"
+          @select="(id) => (activeBoardId = id)"
+        />
 
         <!-- Ô tìm kiếm -->
-        <div class="relative flex-1 sm:flex-none sm:w-56">
+        <div class="relative flex-1 min-w-[140px] sm:flex-none sm:w-56">
           <Search class="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             v-model="searchQuery"
@@ -426,6 +454,8 @@ function handleMoveTask(payload: {
         <div class="flex items-center h-9 p-0.5 rounded-lg border border-border/60 bg-muted/30 shrink-0">
           <button
             type="button"
+            :aria-label="t('tasks.views.kanban')"
+            :title="t('tasks.views.kanban')"
             class="h-full flex items-center gap-1.5 px-2.5 text-xs font-medium rounded-md transition-all cursor-pointer"
             :class="activeView === 'kanban'
               ? 'bg-background text-foreground shadow-2xs font-semibold'
@@ -437,6 +467,8 @@ function handleMoveTask(payload: {
           </button>
           <button
             type="button"
+            :aria-label="t('tasks.views.timeline')"
+            :title="t('tasks.views.timeline')"
             class="h-full flex items-center gap-1.5 px-2.5 text-xs font-medium rounded-md transition-all cursor-pointer"
             :class="activeView === 'timeline'
               ? 'bg-background text-foreground shadow-2xs font-semibold'
@@ -538,11 +570,27 @@ function handleMoveTask(payload: {
       </Button>
     </div>
 
+    <div
+      v-if="actionError || isBoardsError || isTasksError"
+      class="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+    >
+      <span>{{ actionError || t('common.error') }}</span>
+      <button
+        v-if="actionError"
+        type="button"
+        :aria-label="t('common.cancel')"
+        class="p-0.5 rounded hover:bg-destructive/15 cursor-pointer"
+        @click="actionError = ''"
+      >
+        <X class="h-3.5 w-3.5" />
+      </button>
+    </div>
+
     <!-- Vùng hiển thị Nội dung chính: Kanban Board HOẶC Timeline View -->
-    <div class="flex-1 min-h-0 relative">
+    <div class="flex-1 min-h-0 relative isolate">
       <div
         v-if="isBoardsLoading || isTasksLoading"
-        class="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-[1px] z-10"
+        class="absolute inset-0 flex items-center justify-center bg-background/60 backdrop-blur-[1px] z-[45]"
       >
         <div class="flex items-center gap-2.5 text-sm text-muted-foreground">
           <Loader2 class="h-5 w-5 animate-spin text-primary" />
@@ -555,6 +603,7 @@ function handleMoveTask(payload: {
           v-if="activeView === 'kanban'"
           :board="currentBoard"
           :tasks="tasks"
+          :rollback-nonce="rollbackNonce"
           @add-task="openCreateModal"
           @archive-task="handleArchiveTask"
           @delete-task="handleDeleteTask"
@@ -584,6 +633,15 @@ function handleMoveTask(payload: {
         <p class="text-xs text-muted-foreground mt-1 max-w-sm">
           {{ t('tasks.noBoardDesc') }}
         </p>
+        <Button
+          type="button"
+          size="sm"
+          class="mt-4 h-9 gap-1.5 text-xs rounded-lg"
+          @click="boardSwitcherRef?.openCreate()"
+        >
+          <Plus class="h-3.5 w-3.5" />
+          <span>{{ t('tasks.boards.createTitle') }}</span>
+        </Button>
       </div>
     </div>
 
@@ -623,14 +681,6 @@ function handleMoveTask(payload: {
     <!-- Modal Quản lý Nhãn -->
     <LabelManagerDialog v-model:open="isLabelsOpen" :labels="labels" />
 
-    <!-- Modal Quản lý Bảng (Multi-Board) -->
-    <BoardManagerDialog
-      v-model:open="isBoardsOpen"
-      :boards="boards || []"
-      :active-board-id="currentBoard?.id || ''"
-      @select="(id) => (activeBoardId = id)"
-    />
-
     <!-- Modal Tạo Nhắc Hẹn nhanh từ Task -->
     <ReminderFormDialog
       v-model:open="isReminderDialogOpen"
@@ -639,7 +689,7 @@ function handleMoveTask(payload: {
           ? {
               targetType: 'TASK',
               targetId: reminderTargetTask.id,
-              title: reminderTargetTask.title,
+              title: reminderTargetTask.title.slice(0, 160),
             }
           : null
       "

@@ -12,6 +12,27 @@ import {
 import { SearchRepository } from './search.repository.js';
 
 const DEFAULT_LIMIT = 20;
+const SEMANTIC_BUDGET_MS = 1_500;
+const EMPTY_SEMANTIC = {
+  taskIds: [] as string[],
+  bookmarkIds: [] as string[],
+  noteIds: [] as string[],
+};
+
+function withSemanticBudget<T>(promise: Promise<T>, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), SEMANTIC_BUDGET_MS);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
 
 @Injectable()
 export class SearchService {
@@ -55,13 +76,16 @@ export class SearchService {
           )
         : Promise.resolve([]),
       userId && this.aiEnrichment
-        ? this.aiEnrichment.findSemanticMatches(
-            workspaceId,
-            userId,
-            term,
-            limit,
+        ? withSemanticBudget(
+            this.aiEnrichment.findSemanticMatches(
+              workspaceId,
+              userId,
+              term,
+              limit,
+            ),
+            EMPTY_SEMANTIC,
           )
-        : Promise.resolve({ taskIds: [], bookmarkIds: [], noteIds: [] }),
+        : Promise.resolve(EMPTY_SEMANTIC),
     ]);
 
     const mergedTasks = tasks.map(toTaskSearchResult);

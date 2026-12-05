@@ -180,9 +180,9 @@ export class AttachmentsService {
     return toAttachmentResponse(row);
   }
 
-  async getForDownload(workspaceId: string, ownerId: string, id: string) {
+  async getForDownload(ownerId: string, id: string) {
     const row = await this.prisma.attachment.findFirst({
-      where: { id, workspaceId, ownerId },
+      where: { id, ownerId },
     });
     if (!row) {
       throw notFound('Attachment not found');

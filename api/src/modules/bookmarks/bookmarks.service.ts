@@ -275,7 +275,9 @@ export class BookmarksService {
             : undefined,
       collectionId: dto.collectionId,
       previewStatus,
-      ...(urlChanged ? { previewError: null } : {}),
+      ...(urlChanged
+        ? { previewError: null, aiSummary: null, clearSnapshot: true }
+        : {}),
       isRead: dto.isRead,
       isFavorite: dto.isFavorite,
       tags: dto.tags === undefined ? undefined : normalizeTags(dto.tags),

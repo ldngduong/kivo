@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useQueryClient } from '@tanstack/vue-query'
 import {
   CloudUpload,
   Database,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-vue-next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { http } from '@/lib/api/http-client'
@@ -30,6 +32,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const queryClient = useQueryClient()
 
 const isExporting = ref<'json' | 'zip' | null>(null)
 const isImporting = ref(false)
@@ -50,17 +53,34 @@ async function loadBackupSettings() {
     backupKeepLast.value = data.keepLast
     lastBackupAt.value = data.lastBackupAt
     lastBackupError.value = data.lastBackupError
-  } catch {
-    // non-fatal
+  } catch (err) {
+    emit('error', getApiErrorMessage(err, t('common.error')))
   }
 }
 
+async function resolveBlobError(err: unknown): Promise<string> {
+  const maybeResponse = (err as { response?: { data?: unknown } } | null)?.response
+  if (maybeResponse?.data instanceof Blob) {
+    try {
+      const text = await maybeResponse.data.text()
+      const parsed = JSON.parse(text) as { message?: string | string[] }
+      if (typeof parsed.message === 'string' && parsed.message) return parsed.message
+      if (Array.isArray(parsed.message) && parsed.message[0]) return parsed.message[0]
+    } catch {
+      // fall through
+    }
+  }
+  return getApiErrorMessage(err, t('common.error'))
+}
+
 async function handleExport(format: 'json' | 'markdown-zip') {
+  if (isExporting.value !== null) return
   isExporting.value = format === 'json' ? 'json' : 'zip'
   try {
     const res = await http.get('/export', {
       params: { format },
       responseType: 'blob',
+      timeout: 120_000,
     })
     const blobUrl = URL.createObjectURL(res.data as Blob)
     const link = document.createElement('a')
@@ -73,7 +93,7 @@ async function handleExport(format: 'json' | 'markdown-zip') {
     URL.revokeObjectURL(blobUrl)
     emit('success', t('settings.data.exportSuccess'))
   } catch (err) {
-    emit('error', getApiErrorMessage(err, t('common.error')))
+    emit('error', await resolveBlobError(err))
   } finally {
     isExporting.value = null
   }
@@ -83,7 +103,7 @@ async function handleImportFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!file || isImporting.value) return
 
   isImporting.value = true
   importResultMsg.value = ''
@@ -95,13 +115,18 @@ async function handleImportFile(event: Event) {
       skippedDuplicates: number
       collectionsCreated: number
       invalidRows: number
-    }>('/import/bookmarks', { format, content })
+    }>('/import/bookmarks', { format, content }, { timeout: 120_000 })
     const summary = t('settings.data.importSummary', {
       imported: data.imported,
       skipped: data.skippedDuplicates,
       collections: data.collectionsCreated,
     })
     importResultMsg.value = summary
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmark-collections'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmark-tags'] }),
+    ])
     emit('success', summary)
   } catch (err) {
     emit('error', getApiErrorMessage(err, t('common.error')))
@@ -111,6 +136,7 @@ async function handleImportFile(event: Event) {
 }
 
 async function handleSaveBackupSettings() {
+  if (isSavingBackup.value) return
   isSavingBackup.value = true
   try {
     const { data } = await http.put<BackupSettingsDto>('/backups/settings', {
@@ -128,9 +154,12 @@ async function handleSaveBackupSettings() {
 }
 
 async function handleRunBackupNow() {
+  if (isRunningBackup.value) return
   isRunningBackup.value = true
   try {
-    const { data } = await http.post<{ backedUpAt: string }>('/backups/run')
+    const { data } = await http.post<{ backedUpAt: string }>('/backups/run', undefined, {
+      timeout: 120_000,
+    })
     lastBackupAt.value = data.backedUpAt
     lastBackupError.value = null
     emit('success', t('settings.data.backupRunSuccess'))
@@ -165,7 +194,6 @@ onMounted(() => {
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">
-      <!-- Export & Import row -->
       <div class="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -218,23 +246,35 @@ onMounted(() => {
         {{ importResultMsg }}
       </p>
 
-      <!-- Automated Encrypted R2 Backups -->
       <div class="pt-3 border-t border-border/40 space-y-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <p class="text-xs font-semibold text-foreground">{{ t('settings.data.backupTitle') }}</p>
             <p class="text-[11px] text-muted-foreground">{{ t('settings.data.backupDesc') }}</p>
           </div>
-          <label class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
-            <input v-model="backupEnabled" type="checkbox" class="rounded border-border" />
-            <span>{{ backupEnabled ? t('settings.calendar.active') : t('settings.calendar.inactive') }}</span>
-          </label>
+          <div class="inline-flex items-center gap-2">
+            <Checkbox
+              id="backup-enabled-checkbox"
+              :model-value="backupEnabled"
+              @update:model-value="(val) => (backupEnabled = Boolean(val))"
+            />
+            <Label for="backup-enabled-checkbox" class="text-xs font-medium cursor-pointer">
+              {{ backupEnabled ? t('settings.calendar.active') : t('settings.calendar.inactive') }}
+            </Label>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-end gap-2.5">
           <div class="w-36 space-y-1">
-            <Label class="text-xs">{{ t('settings.data.keepLastLabel') }}</Label>
-            <Input v-model.number="backupKeepLast" type="number" min="1" max="365" class="h-8.5 text-xs" />
+            <Label for="backup-keep-last" class="text-xs">{{ t('settings.data.keepLastLabel') }}</Label>
+            <Input
+              id="backup-keep-last"
+              v-model.number="backupKeepLast"
+              type="number"
+              min="1"
+              max="365"
+              class="h-8.5 text-xs"
+            />
           </div>
           <Button
             type="button"

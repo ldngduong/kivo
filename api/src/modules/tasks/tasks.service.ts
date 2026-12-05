@@ -51,11 +51,21 @@ export class TasksService {
   async list(
     workspaceId: string,
     query: ListTasksQueryDto,
+    timezone?: string,
   ): Promise<PaginatedResult<TaskResponseDto>> {
-    const { items, total } = await this.tasksRepository.list(
-      workspaceId,
-      query,
-    );
+    const { items, total } = await this.tasksRepository.list(workspaceId, {
+      boardId: query.boardId,
+      columnId: query.columnId,
+      labelId: query.labelId,
+      status: query.status,
+      priority: query.priority,
+      due: query.due,
+      archived: query.archived,
+      search: query.search,
+      page: query.page,
+      limit: query.limit,
+      timezone,
+    });
     return paginated(
       items.map(toTaskResponse),
       total,
@@ -329,6 +339,11 @@ export class TasksService {
       normalized.includes('\0') ||
       !normalized.startsWith(`uploads/${userId}/`)
     ) {
+      return;
+    }
+
+    // Do not delete an image still shared by another task/checklist (e.g. recurring task instance).
+    if (await this.tasksRepository.isImageUrlReferenced(imageUrl)) {
       return;
     }
 

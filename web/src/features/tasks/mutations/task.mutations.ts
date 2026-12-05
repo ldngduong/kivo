@@ -36,12 +36,18 @@ import type {
   UpdateTaskInput,
 } from '../types/task.types'
 
+function invalidateTaskRelated(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+  void queryClient.invalidateQueries({ queryKey: ['agenda'] })
+  void queryClient.invalidateQueries({ queryKey: ['reminders'] })
+}
+
 export function useCreateTask() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: CreateTaskInput) => createTask(input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -51,7 +57,7 @@ export function useUpdateTask() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateTaskInput }) => updateTask(id, input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -61,7 +67,7 @@ export function useDeleteTask() {
   return useMutation({
     mutationFn: (id: string) => deleteTask(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -71,7 +77,7 @@ export function useArchiveTask() {
   return useMutation({
     mutationFn: (id: string) => archiveTask(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -81,7 +87,7 @@ export function useRestoreTask() {
   return useMutation({
     mutationFn: (id: string) => restoreTask(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -91,7 +97,7 @@ export function useMoveTask() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: MoveTaskInput }) => moveTask(id, input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
     onError: () => {
       queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
@@ -121,7 +127,7 @@ export function useAddChecklistItem() {
           }
         },
       )
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -150,7 +156,7 @@ export function useUpdateChecklistItem() {
           }
         },
       )
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }
@@ -176,7 +182,7 @@ export function useDeleteChecklistItem() {
           }
         },
       )
-      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      invalidateTaskRelated(queryClient)
     },
   })
 }

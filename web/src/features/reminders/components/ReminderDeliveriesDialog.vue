@@ -23,12 +23,27 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 
-const { data: deliveries, isLoading } = useReminderDeliveries(
+const { data: deliveries, isLoading, isError } = useReminderDeliveries(
   () => props.reminder?.id ?? null,
   () => props.open,
 )
 
 const items = computed(() => deliveries.value || [])
+
+function formatChannelLabel(channelType: string): string {
+  const key = channelType.toUpperCase()
+  if (key === 'EMAIL') return t('reminders.channels.email')
+  if (key === 'TELEGRAM') return 'Telegram'
+  return channelType
+}
+
+function formatDeliveryStatus(status: string): string {
+  const key = status.toLowerCase()
+  if (['pending', 'sent', 'failed', 'cancelled'].includes(key)) {
+    return t(`reminders.status.${key}`)
+  }
+  return status
+}
 
 function formatDateTime(iso: string | null) {
   if (!iso) return '—'
@@ -54,6 +69,10 @@ function formatDateTime(iso: string | null) {
           <span>{{ t('common.loading') }}</span>
         </div>
 
+        <div v-else-if="isError" class="py-10 text-center text-xs text-destructive">
+          {{ t('common.error') }}
+        </div>
+
         <div v-else-if="items.length === 0" class="py-10 text-center text-xs text-muted-foreground">
           {{ t('reminders.deliveries.empty') }}
         </div>
@@ -66,7 +85,7 @@ function formatDateTime(iso: string | null) {
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 font-medium text-foreground">
               <Mail class="h-3.5 w-3.5 text-primary" />
-              <span>{{ delivery.channelType }}</span>
+              <span>{{ formatChannelLabel(delivery.channelType) }}</span>
             </span>
 
             <span
@@ -82,7 +101,7 @@ function formatDateTime(iso: string | null) {
               <CheckCircle2 v-if="delivery.status === 'SENT'" class="h-3 w-3" />
               <XCircle v-else-if="delivery.status === 'FAILED'" class="h-3 w-3" />
               <Clock v-else class="h-3 w-3" />
-              <span>{{ delivery.status }}</span>
+              <span>{{ formatDeliveryStatus(delivery.status) }}</span>
             </span>
           </div>
 

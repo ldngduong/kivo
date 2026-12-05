@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useForm } from 'vee-validate'
@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 
 import { useAuthStore } from '@/stores/auth.store'
 import { loginApi } from '../api/auth.api'
-import { loginSchema } from '../schemas/login.schema'
+import { createLoginSchema } from '../schemas/login.schema'
 import { ApiError } from '@/lib/api/api-error'
 
 const route = useRoute()
@@ -22,9 +22,10 @@ const authStore = useAuthStore()
 const { t } = useI18n()
 
 const serverError = ref<string | null>(null)
+const validationSchema = computed(() => toTypedSchema(createLoginSchema(t)))
 
 const { handleSubmit, defineField, errors, isSubmitting } = useForm({
-  validationSchema: toTypedSchema(loginSchema),
+  validationSchema,
   initialValues: {
     email: '',
     password: '',
@@ -34,6 +35,12 @@ const { handleSubmit, defineField, errors, isSubmitting } = useForm({
 const [email, emailAttrs] = defineField('email')
 const [password, passwordAttrs] = defineField('password')
 
+function resolveSafeRedirect(raw: unknown): string {
+  if (typeof raw !== 'string') return '/'
+  if (!raw.startsWith('/') || raw.startsWith('//')) return '/'
+  return raw
+}
+
 const onSubmit = handleSubmit(async (values) => {
   serverError.value = null
 
@@ -41,8 +48,7 @@ const onSubmit = handleSubmit(async (values) => {
     const user = await loginApi(values)
     authStore.setUser(user)
 
-    // Đọc query param 'redirect' đã được ghi nhớ ở guards.ts
-    const redirectPath = (route.query.redirect as string) || '/'
+    const redirectPath = resolveSafeRedirect(route.query.redirect)
     await router.replace(redirectPath)
   } catch (error) {
     if (error instanceof ApiError) {

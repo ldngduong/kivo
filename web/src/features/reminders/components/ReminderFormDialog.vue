@@ -126,7 +126,7 @@ watch(
         customRrule.value = rule
       }
     } else {
-      title.value = props.presetTarget?.title || ''
+      title.value = (props.presetTarget?.title || '').slice(0, 160)
       timezone.value = userTz
       scheduledAtLocal.value = defaultFutureLocal(userTz)
       recurrencePreset.value = 'none'
@@ -145,6 +145,7 @@ function resolvedRecurrenceRule(): string | null {
 }
 
 function handleSubmit() {
+  if (props.isSubmitting) return
   errorMessage.value = ''
   if (!title.value.trim()) {
     errorMessage.value = t('reminders.form.titleRequired')
@@ -216,7 +217,7 @@ function handleSubmit() {
             id="reminder-title"
             v-model="title"
             :placeholder="t('reminders.form.titlePlaceholder')"
-            maxlength="200"
+            maxlength="160"
             class="h-9 text-xs rounded-lg"
             autofocus
           />
@@ -262,7 +263,9 @@ function handleSubmit() {
 
           <Input
             v-if="recurrencePreset === 'custom'"
+            id="reminder-custom-rrule"
             v-model="customRrule"
+            :aria-label="t('reminders.recurrence.custom')"
             placeholder="FREQ=WEEKLY;BYDAY=MO,WE,FR"
             class="h-8 text-xs rounded-lg font-mono"
           />
@@ -272,7 +275,7 @@ function handleSubmit() {
           {{ errorMessage }}
         </p>
 
-        <DialogFooter class="pt-2 flex items-center justify-end gap-2">
+        <DialogFooter class="pt-2 flex-row items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"

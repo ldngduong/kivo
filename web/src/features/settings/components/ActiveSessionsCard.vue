@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Loader2, LogOut, MonitorSmartphone, Trash2 } from 'lucide-vue-next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { http } from '@/lib/api/http-client'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 
@@ -22,34 +23,54 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { confirm } = useConfirmDialog()
 const sessions = ref<ActiveSessionDto[]>([])
 const isLoading = ref(false)
 const isRevokingAll = ref(false)
+const revokingId = ref<string | null>(null)
 
 async function loadSessions() {
   isLoading.value = true
   try {
     const { data } = await http.get<ActiveSessionDto[]>('/auth/sessions')
     sessions.value = data
-  } catch {
-    // non-fatal
+  } catch (err) {
+    emit('error', getApiErrorMessage(err, t('common.error')))
   } finally {
     isLoading.value = false
   }
 }
 
 async function handleRevoke(id: string) {
+  if (revokingId.value) return
+  const confirmed = await confirm({
+    title: t('settings.sessions.title'),
+    description: t('settings.sessions.revokeOneConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+  revokingId.value = id
   try {
     await http.delete(`/auth/sessions/${id}`)
     sessions.value = sessions.value.filter((s) => s.id !== id)
     emit('success', t('settings.sessions.revokedOne'))
   } catch (err) {
     emit('error', getApiErrorMessage(err, t('common.error')))
+  } finally {
+    revokingId.value = null
   }
 }
 
 async function handleRevokeOthers() {
-  if (!confirm(t('settings.sessions.revokeOthersConfirm'))) return
+  if (isRevokingAll.value) return
+  const confirmed = await confirm({
+    title: t('settings.sessions.revokeOthersButton'),
+    description: t('settings.sessions.revokeOthersConfirm'),
+    confirmLabel: t('settings.sessions.revokeOthersButton'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   isRevokingAll.value = true
   try {
     await http.post('/auth/sessions/revoke-others')
@@ -109,7 +130,9 @@ onMounted(() => {
         <div v-for="s in sessions" :key="s.id" class="flex items-center justify-between gap-2 px-3 py-2 text-xs">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
-              <span class="font-medium text-foreground truncate">{{ s.userAgent || 'Browser Session' }}</span>
+              <span class="font-medium text-foreground truncate">
+                {{ s.userAgent || t('settings.sessions.unknownDevice') }}
+              </span>
               <span
                 v-if="s.isCurrent"
                 class="text-[10px] font-semibold px-1.5 py-0.25 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0"
@@ -126,10 +149,13 @@ onMounted(() => {
             type="button"
             variant="ghost"
             size="icon"
+            :aria-label="t('common.delete')"
+            :disabled="revokingId === s.id || isRevokingAll"
             class="h-7 w-7 text-muted-foreground hover:text-destructive shrink-0"
             @click="handleRevoke(s.id)"
           >
-            <Trash2 class="h-3.5 w-3.5" />
+            <Loader2 v-if="revokingId === s.id" class="h-3.5 w-3.5 animate-spin" />
+            <Trash2 v-else class="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>

@@ -43,6 +43,10 @@ import {
 import { useBoards } from '@/features/tasks/queries/task.queries'
 import { useCreateTask } from '@/features/tasks/mutations/task.mutations'
 import { useCreateReminder } from '@/features/reminders/mutations/reminder.mutations'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { getApiErrorMessage } from '@/lib/api/api-error'
+import { useQueryClient } from '@tanstack/vue-query'
+import { bookmarkKeys } from '../queries/bookmark.keys'
 import type {
   BookmarkDto,
   BookmarksQueryParams,
@@ -55,13 +59,20 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const workspaceStore = useWorkspaceStore()
+const queryClient = useQueryClient()
+const { confirm } = useConfirmDialog()
+const actionError = ref('')
 
 // Deep-link workspace switch
 watch(
   () => route.query.workspaceId,
   (wsId) => {
-    if (typeof wsId === 'string' && wsId && wsId !== workspaceStore.currentWorkspaceId) {
-      workspaceStore.switchWorkspace(wsId)
+    if (typeof wsId === 'string' && wsId) {
+      if (wsId !== workspaceStore.currentWorkspaceId) {
+        workspaceStore.switchWorkspace(wsId)
+      }
+      const { workspaceId: _ignored, ...rest } = route.query
+      void router.replace({ query: rest })
     }
   },
   { immediate: true },
@@ -111,10 +122,18 @@ watch(
   () => {
     selectedCollection.value = 'all'
     selectedTag.value = null
+    searchQuery.value = ''
+    filterUnreadOnly.value = false
+    filterFavoritesOnly.value = false
     page.value = 1
     isBookmarkFormOpen.value = false
     isCollectionDialogOpen.value = false
+    isReaderOpen.value = false
+    readerBookmark.value = null
+    isReminderDialogOpen.value = false
+    reminderTargetBookmark.value = null
     bookmarkToEdit.value = null
+    actionError.value = ''
   },
 )
 
@@ -194,8 +213,8 @@ watch(
     if (
       !bookmarkIdQuery ||
       typeof bookmarkIdQuery !== 'string' ||
-      isBookmarkFormOpen.value ||
-      openingBookmarkId.value === bookmarkIdQuery
+      openingBookmarkId.value === bookmarkIdQuery ||
+      (isBookmarkFormOpen.value && bookmarkToEdit.value?.id === bookmarkIdQuery)
     ) {
       return
     }
@@ -209,8 +228,7 @@ watch(
       try {
         const fetched = await getBookmark(bookmarkIdQuery)
         openEditModal(fetched)
-      } catch (err) {
-        console.warn('Không thể mở bookmark từ liên kết:', err)
+      } catch {
         const { bookmarkId: _ignored, ...rest } = route.query
         void router.replace({ query: rest })
       } finally {
@@ -224,48 +242,83 @@ watch(
 watch(isBookmarkFormOpen, (open) => {
   if (!open && route.query.bookmarkId) {
     const { bookmarkId: _ignored, ...rest } = route.query
-    router.replace({ query: rest })
+    void router.replace({ query: rest })
   }
 })
 
 async function handleBookmarkFormSubmit(values: CreateBookmarkInput | UpdateBookmarkInput) {
-  if (bookmarkToEdit.value) {
-    await updateBookmarkMutation.mutateAsync({
-      id: bookmarkToEdit.value.id,
-      input: values as UpdateBookmarkInput,
-    })
-  } else {
-    await createBookmarkMutation.mutateAsync(values as CreateBookmarkInput)
+  actionError.value = ''
+  try {
+    if (bookmarkToEdit.value) {
+      await updateBookmarkMutation.mutateAsync({
+        id: bookmarkToEdit.value.id,
+        input: values as UpdateBookmarkInput,
+      })
+    } else {
+      await createBookmarkMutation.mutateAsync(values as CreateBookmarkInput)
+    }
+    isBookmarkFormOpen.value = false
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   }
-  isBookmarkFormOpen.value = false
 }
 
 async function handleDeleteBookmark(id: string) {
-  if (confirm(t('bookmarks.deleteConfirm'))) {
+  const confirmed = await confirm({
+    title: t('common.delete'),
+    description: t('bookmarks.deleteConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+  actionError.value = ''
+  try {
     await deleteBookmarkMutation.mutateAsync(id)
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   }
 }
 
 async function handleRefreshPreview(id: string) {
-  await refreshPreviewMutation.mutateAsync(id)
+  actionError.value = ''
+  try {
+    await refreshPreviewMutation.mutateAsync(id)
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
+  }
 }
 
 // Actions Collection
 async function handleCreateCollection(name: string) {
-  await createCollectionMutation.mutateAsync({ name })
+  actionError.value = ''
+  try {
+    await createCollectionMutation.mutateAsync({ name })
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
+  }
 }
 
 async function handleUpdateCollection(payload: { id: string; name: string }) {
-  await updateCollectionMutation.mutateAsync({
-    id: payload.id,
-    input: { name: payload.name },
-  })
+  actionError.value = ''
+  try {
+    await updateCollectionMutation.mutateAsync({
+      id: payload.id,
+      input: { name: payload.name },
+    })
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
+  }
 }
 
 async function handleDeleteCollection(id: string) {
-  await deleteCollectionMutation.mutateAsync(id)
-  if (selectedCollection.value === id) {
-    selectedCollection.value = 'all'
+  actionError.value = ''
+  try {
+    await deleteCollectionMutation.mutateAsync(id)
+    if (selectedCollection.value === id) {
+      selectedCollection.value = 'all'
+    }
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   }
 }
 
@@ -278,38 +331,60 @@ function handleOpenReader(bookmark: BookmarkDto) {
   isReaderOpen.value = true
 }
 
+function handleSnapshotUpdated() {
+  void queryClient.invalidateQueries({ queryKey: bookmarkKeys.lists() })
+}
+
 async function handleToggleFavorite(bookmark: BookmarkDto) {
-  const updated = await updateBookmarkMutation.mutateAsync({
-    id: bookmark.id,
-    input: { isFavorite: !bookmark.isFavorite },
-  })
-  if (readerBookmark.value?.id === updated.id) {
-    readerBookmark.value = updated
+  actionError.value = ''
+  try {
+    const updated = await updateBookmarkMutation.mutateAsync({
+      id: bookmark.id,
+      input: { isFavorite: !bookmark.isFavorite },
+    })
+    if (readerBookmark.value?.id === updated.id) {
+      readerBookmark.value = updated
+    }
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   }
 }
 
 async function handleToggleRead(bookmark: BookmarkDto) {
-  const updated = await updateBookmarkMutation.mutateAsync({
-    id: bookmark.id,
-    input: { isRead: !bookmark.isRead },
-  })
-  if (readerBookmark.value?.id === updated.id) {
-    readerBookmark.value = updated
+  actionError.value = ''
+  try {
+    const updated = await updateBookmarkMutation.mutateAsync({
+      id: bookmark.id,
+      input: { isRead: !bookmark.isRead },
+    })
+    if (readerBookmark.value?.id === updated.id) {
+      readerBookmark.value = updated
+    }
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   }
 }
 
 async function handleCreateTaskFromBookmark(bookmark: BookmarkDto) {
   const board = boardsData.value?.[0]
   const column = board?.columns?.[0]
-  if (!board || !column) return
-  const created = await createTaskMutation.mutateAsync({
-    boardId: board.id,
-    columnId: column.id,
-    title: bookmark.title || bookmark.url,
-    description: bookmark.description || bookmark.url,
-    bookmarkIds: [bookmark.id],
-  })
-  void router.push(`/tasks?taskId=${encodeURIComponent(created.id)}`)
+  if (!board || !column) {
+    actionError.value = t('tasks.noBoardDesc')
+    return
+  }
+  actionError.value = ''
+  try {
+    const created = await createTaskMutation.mutateAsync({
+      boardId: board.id,
+      columnId: column.id,
+      title: (bookmark.title || bookmark.url).slice(0, 160),
+      description: bookmark.description || bookmark.url,
+      bookmarkIds: [bookmark.id],
+    })
+    void router.push(`/tasks?taskId=${encodeURIComponent(created.id)}`)
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
+  }
 }
 
 function handleOpenBookmarkReminder(bookmark: BookmarkDto) {
@@ -332,6 +407,21 @@ async function handleCreateBookmarkReminder(
 
 <template>
   <div class="h-full flex flex-col space-y-3.5 select-none w-full">
+    <div
+      v-if="actionError"
+      class="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+    >
+      <span>{{ actionError }}</span>
+      <button
+        type="button"
+        :aria-label="t('common.cancel')"
+        class="p-0.5 rounded hover:bg-destructive/15 cursor-pointer"
+        @click="actionError = ''"
+      >
+        <X class="h-3.5 w-3.5" />
+      </button>
+    </div>
+
     <!-- Thanh điều khiển trên cùng (Tìm kiếm, View Grid/List, Quản lý Collection, Thêm Bookmark) -->
     <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-0.5">
       <div class="flex items-center gap-2.5 w-full sm:w-auto">
@@ -631,6 +721,7 @@ async function handleCreateBookmarkReminder(
       :bookmark="readerBookmark"
       @toggle-favorite="handleToggleFavorite"
       @toggle-read="handleToggleRead"
+      @snapshot-updated="handleSnapshotUpdated"
     />
 
     <!-- Dialog tạo nhắc hẹn cho Bookmark -->
@@ -641,7 +732,7 @@ async function handleCreateBookmarkReminder(
           ? {
               targetType: 'BOOKMARK',
               targetId: reminderTargetBookmark.id,
-              title: reminderTargetBookmark.title || reminderTargetBookmark.url,
+              title: (reminderTargetBookmark.title || reminderTargetBookmark.url).slice(0, 160),
             }
           : null
       "

@@ -23,8 +23,31 @@ const PAT_DISALLOWED_PREFIXES = [
   '/api/v1/auth/tokens',
   '/api/v1/auth/password',
   '/api/v1/auth/sessions',
+  '/api/v1/auth/logout',
   '/api/v1/settings',
+  '/api/v1/calendar/feed-token',
+  '/api/v1/notification-channels',
+  '/api/v1/export',
+  '/api/v1/backups',
 ];
+
+function canonicalizePath(rawPath: string): string {
+  const withoutQuery = rawPath.split('?')[0] ?? '';
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    throw new ForbiddenException('Malformed request path.');
+  }
+  const normalized = decoded
+    .replace(/\/{2,}/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+  if (normalized.includes('/../') || normalized.endsWith('/..')) {
+    throw new ForbiddenException('Invalid request path.');
+  }
+  return normalized || '/';
+}
 
 /**
  * Fail-closed global guard. Supports opaque HttpOnly browser sessions AND
@@ -52,9 +75,9 @@ export class SessionAuthGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest<RequestWithContext>();
-    const requestPath = (request.originalUrl ?? request.url ?? '').split(
-      '?',
-    )[0];
+    const rawPath = (request.originalUrl ?? request.url ?? '').split('?')[0];
+    const normalizedPath = canonicalizePath(rawPath);
+    const method = request.method.toUpperCase();
     const token = this.extractToken(request);
 
     if (token) {
@@ -75,9 +98,8 @@ export class SessionAuthGuard implements CanActivate {
       }
 
       const skipWorkspaceHeader =
-        requestPath === '/api/v1/auth/me' ||
-        (request.method.toUpperCase() === 'GET' &&
-          requestPath === '/api/v1/workspaces');
+        normalizedPath === '/api/v1/auth/me' ||
+        (method === 'GET' && normalizedPath === '/api/v1/workspaces');
       const requestedWorkspaceId = skipWorkspaceHeader
         ? undefined
         : (request.headers['x-workspace-id'] as string) || undefined;
@@ -106,16 +128,26 @@ export class SessionAuthGuard implements CanActivate {
       throw unauthenticated('Invalid or expired personal access token.');
     }
 
-    this.assertPatScope(request.method.toUpperCase(), requestPath, pat.scopes);
+    this.assertPatScope(method, normalizedPath, pat.scopes);
 
-    const requestedWorkspaceId =
-      (request.headers['x-workspace-id'] as string) ||
-      pat.defaultWorkspaceId ||
-      undefined;
-    const user = await this.authService.loadSessionUser(
+    const skipWorkspaceHeader =
+      normalizedPath === '/api/v1/auth/me' ||
+      (method === 'GET' && normalizedPath === '/api/v1/workspaces');
+    const headerWorkspaceId =
+      (request.headers['x-workspace-id'] as string) || undefined;
+    const requestedWorkspaceId = skipWorkspaceHeader
+      ? undefined
+      : headerWorkspaceId || pat.defaultWorkspaceId || undefined;
+
+    let user = await this.authService.loadSessionUser(
       pat.userId,
       requestedWorkspaceId,
     );
+    // If a PAT's defaultWorkspaceId was deleted and no explicit header was sent,
+    // fall back gracefully to the owner's default workspace instead of failing forever.
+    if (!user && !headerWorkspaceId && pat.defaultWorkspaceId) {
+      user = await this.authService.loadSessionUser(pat.userId, undefined);
+    }
     if (!user) {
       throw unauthenticated('Your account is no longer available.');
     }
@@ -147,9 +179,14 @@ export class SessionAuthGuard implements CanActivate {
     path: string,
     scopes: readonly string[],
   ): void {
-    if (PAT_DISALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    if (
+      PAT_DISALLOWED_PREFIXES.some(
+        (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+      ) ||
+      (path === '/api/v1/auth/me' && method !== 'GET' && method !== 'HEAD')
+    ) {
       throw new ForbiddenException(
-        'Personal access tokens cannot manage account security or settings.',
+        'Personal access tokens cannot manage account security, exports, backups, or settings.',
       );
     }
 

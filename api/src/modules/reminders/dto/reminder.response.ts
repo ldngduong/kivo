@@ -50,6 +50,9 @@ export class ReminderResponseDto {
   @ApiProperty({ format: 'uuid', nullable: true })
   parentReminderId!: string | null;
 
+  @ApiProperty({ default: false })
+  isAutoDue!: boolean;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 
@@ -72,6 +75,7 @@ export function toReminderResponse(reminder: Reminder): ReminderResponseDto {
     recurrenceRule: reminder.recurrenceRule ?? null,
     recurrenceEndAt: reminder.recurrenceEndAt?.toISOString() ?? null,
     parentReminderId: reminder.parentReminderId ?? null,
+    isAutoDue: Boolean(reminder.isAutoDue),
     createdAt: reminder.createdAt.toISOString(),
     updatedAt: reminder.updatedAt.toISOString(),
   };

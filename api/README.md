@@ -1,10 +1,9 @@
-# MyWorkspace API
+# Kivo API
 
-Backend for MyWorkspace: a single-owner personal workspace with boards, tasks,
-bookmarks with previews, reminders delivered over Telegram/email, search and a
-dashboard. NestJS 12 · TypeScript · Prisma 7 · PostgreSQL 17 · Redis + BullMQ.
+Backend for Kivo: a single-owner personal workspace with boards, tasks,
+notes, bookmarks with reader snapshots, email reminders, calendar feeds,
+and global search. NestJS 12 · TypeScript · Prisma 7 · PostgreSQL 17 · Redis + BullMQ.
 
-- Product/requirements: [`../MyWorkspace_REQUIREMENTS.md`](../MyWorkspace_REQUIREMENTS.md)
 - Architecture: [`../docs/architecture.md`](../docs/architecture.md)
 - API reference: [`../docs/api-contract.md`](../docs/api-contract.md)
 - Decisions: [`../docs/decisions/`](../docs/decisions/)

@@ -116,7 +116,7 @@ describe('validateEnvironment', () => {
   it('defaults the Resend endpoint and sender', () => {
     const env = validateEnvironment(valid());
     expect(env.RESEND_API_BASE_URL).toBe('https://api.resend.com');
-    expect(env.MAIL_FROM).toBe('MyWorkspace <onboarding@resend.dev>');
+    expect(env.MAIL_FROM).toBe('Kivo Workspace <onboarding@resend.dev>');
     expect(env.RESEND_API_KEY).toBeUndefined();
   });
 });

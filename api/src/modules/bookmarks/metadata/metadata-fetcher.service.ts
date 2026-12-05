@@ -10,8 +10,7 @@ import {
 } from './metadata-extractor.js';
 import { fetchHtml, MetadataFetchError } from './safe-http-client.js';
 
-const USER_AGENT =
-  'MyWorkspaceLinkPreview/1.0 (+https://github.com/myworkspace)';
+const USER_AGENT = 'KivoLinkPreview/1.0 (+https://github.com/ldngduong/kivo)';
 
 export interface FetchedMetadata extends ExtractedMetadata {
   finalUrl: string;

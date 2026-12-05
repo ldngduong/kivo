@@ -8,6 +8,11 @@ import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { RemindersQueue } from '../../jobs/reminders.queue.js';
 import { newId } from '../../common/utils/id.js';
 import { computeNextOccurrenceUtc } from '../../common/utils/recurrence.js';
+import {
+  isValidTimeZone,
+  startOfDayUtc,
+  startOfNextDayUtc,
+} from '../../common/utils/time-zone.js';
 import { insertAt, runSerializable } from '../../common/utils/transaction.js';
 import {
   DEFAULT_PAGE_SIZE,
@@ -36,6 +41,7 @@ export interface TaskListFilters {
   status?: TaskStatusFilter;
   priority?: TaskPriorityValue;
   due?: TaskDueFilter;
+  timezone?: string;
   search?: string;
   archived?: boolean;
   page?: number;
@@ -112,6 +118,20 @@ export class TasksRepository {
       where: { id: taskId, workspaceId },
       include: taskInclude,
     });
+  }
+
+  async isImageUrlReferenced(imageUrl: string): Promise<boolean> {
+    const [taskMatch, itemMatch] = await Promise.all([
+      this.prisma.task.findFirst({
+        where: { imageUrl },
+        select: { id: true },
+      }),
+      this.prisma.checklistItem.findFirst({
+        where: { imageUrl },
+        select: { id: true },
+      }),
+    ]);
+    return Boolean(taskMatch || itemMatch);
   }
 
   async create(
@@ -262,6 +282,9 @@ export class TasksRepository {
       let movedColumn = false;
       let columnDrivenCompletion: boolean | undefined;
       if (input.columnId !== undefined && input.columnId !== task.columnId) {
+        if (task.archivedAt) {
+          throw new TaskArchivedMoveError();
+        }
         const column = await tx.boardColumn.findFirst({
           where: {
             id: input.columnId,
@@ -973,11 +996,13 @@ export class TasksRepository {
         where.dueAt = { lt: now };
         where.completedAt = null;
       } else if (filters.due === 'today') {
-        const start = new Date(now);
-        start.setUTCHours(0, 0, 0, 0);
-        const end = new Date(now);
-        end.setUTCHours(23, 59, 59, 999);
-        where.dueAt = { gte: start, lte: end };
+        const tz =
+          filters.timezone && isValidTimeZone(filters.timezone)
+            ? filters.timezone
+            : 'UTC';
+        const start = startOfDayUtc(now, tz);
+        const nextDayStart = startOfNextDayUtc(now, tz);
+        where.dueAt = { gte: start, lt: nextDayStart };
       } else if (filters.due === 'upcoming') {
         const weekAhead = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
         where.dueAt = { gte: now, lte: weekAhead };
@@ -1054,9 +1079,10 @@ export class TasksRepository {
       select: { completedAt: true },
     });
     if (allCompleted && task?.completedAt === null) {
+      const completedAt = new Date();
       await tx.task.update({
         where: { id: taskId },
-        data: { completedAt: new Date() },
+        data: { completedAt },
       });
       await tx.reminder.updateMany({
         where: {
@@ -1066,8 +1092,19 @@ export class TasksRepository {
           status: 'PENDING',
           isAutoDue: true,
         },
-        data: { status: 'CANCELLED', cancelledAt: new Date() },
+        data: { status: 'CANCELLED', cancelledAt: completedAt },
       });
+      const spawnedReminder = await this.spawnNextRecurringTask(
+        tx,
+        workspaceId,
+        taskId,
+        completedAt,
+      );
+      if (spawnedReminder && this.remindersQueue) {
+        void this.remindersQueue
+          .schedule(spawnedReminder)
+          .catch(() => undefined);
+      }
     } else if (!allCompleted && task?.completedAt !== null) {
       await tx.task.update({
         where: { id: taskId },

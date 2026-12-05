@@ -137,32 +137,55 @@ async function handleAddItem() {
   }
 }
 
+const acceptingSuggestion = ref<string | null>(null)
+const uploadingItemId = ref<string | null>(null)
+
+watch(
+  () => props.taskId,
+  () => {
+    aiSuggestions.value = []
+    checklistError.value = ''
+    acceptingSuggestion.value = null
+    uploadingItemId.value = null
+  },
+)
+
 // Đối với việc con đã tồn tại: khi chọn ảnh mới cho mục này
 async function handleItemImageUpload(event: Event, item: ChecklistItemDto) {
   const target = event.target as HTMLInputElement
   const file = target.files?.[0]
-  if (!file) return
+  if (!file || uploadingItemId.value) return
 
   checklistError.value = ''
+  uploadingItemId.value = item.id
 
   try {
     const { url } = await uploadImage(file)
-    updateMutation.mutate({
+    await updateMutation.mutateAsync({
       itemId: item.id,
       input: { imageUrl: url },
     })
   } catch (err) {
     checklistError.value = getApiErrorMessage(err, t('tasks.form.uploadFailed'))
   } finally {
+    uploadingItemId.value = null
     if (target) target.value = ''
   }
 }
 
 function handleRemoveItemImage(item: ChecklistItemDto) {
-  updateMutation.mutate({
-    itemId: item.id,
-    input: { imageUrl: null },
-  })
+  checklistError.value = ''
+  updateMutation.mutate(
+    {
+      itemId: item.id,
+      input: { imageUrl: null },
+    },
+    {
+      onError: (err) => {
+        checklistError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 
 function handleToggle(item: ChecklistItemDto, forceValue?: boolean) {
@@ -180,25 +203,36 @@ function handleToggle(item: ChecklistItemDto, forceValue?: boolean) {
       input: { completed: nextVal },
     },
     {
-      onError: () => {
+      onError: (err) => {
         // Hoàn tác nếu gọi API thất bại
         target.completed = !nextVal
+        checklistError.value = getApiErrorMessage(err, t('common.error'))
       },
     },
   )
 }
 
 function handleDelete(itemId: string) {
-  const prevItems = [...localItems.value]
+  const removedIndex = localItems.value.findIndex((i) => i.id === itemId)
+  if (removedIndex === -1) return
+  const removedItem = localItems.value[removedIndex]
+  if (!removedItem) return
+
   localItems.value = localItems.value.filter((i) => i.id !== itemId)
   deleteMutation.mutate(itemId, {
-    onError: () => {
-      localItems.value = prevItems
+    onError: (err) => {
+      if (!localItems.value.some((i) => i.id === removedItem.id)) {
+        const next = [...localItems.value]
+        next.splice(Math.min(removedIndex, next.length), 0, removedItem)
+        localItems.value = next
+      }
+      checklistError.value = getApiErrorMessage(err, t('common.error'))
     },
   })
 }
 
 async function handleSuggestAiChecklist() {
+  if (isSuggestingAi.value) return
   isSuggestingAi.value = true
   checklistError.value = ''
   try {
@@ -214,6 +248,9 @@ async function handleSuggestAiChecklist() {
 }
 
 async function handleAcceptAiSuggestion(text: string) {
+  if (acceptingSuggestion.value) return
+  acceptingSuggestion.value = text
+  checklistError.value = ''
   try {
     await addMutation.mutateAsync({
       taskId: props.taskId,
@@ -222,6 +259,8 @@ async function handleAcceptAiSuggestion(text: string) {
     aiSuggestions.value = aiSuggestions.value.filter((s) => s !== text)
   } catch (err) {
     checklistError.value = getApiErrorMessage(err, t('common.error'))
+  } finally {
+    acceptingSuggestion.value = null
   }
 }
 
@@ -278,6 +317,7 @@ onUnmounted(() => {
           </span>
           <button
             type="button"
+            :aria-label="t('common.cancel')"
             class="text-muted-foreground hover:text-foreground cursor-pointer"
             @click="aiSuggestions = []"
           >
@@ -289,10 +329,12 @@ onUnmounted(() => {
             v-for="suggestion in aiSuggestions"
             :key="suggestion"
             type="button"
-            class="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background px-2 py-1 text-[11px] text-foreground hover:border-primary hover:text-primary transition-colors cursor-pointer text-left"
+            :disabled="acceptingSuggestion === suggestion"
+            class="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background px-2 py-1 text-[11px] text-foreground hover:border-primary hover:text-primary transition-colors cursor-pointer text-left disabled:opacity-50"
             @click="handleAcceptAiSuggestion(suggestion)"
           >
-            <Plus class="h-3 w-3 shrink-0" />
+            <Loader2 v-if="acceptingSuggestion === suggestion" class="h-3 w-3 shrink-0 animate-spin" />
+            <Plus v-else class="h-3 w-3 shrink-0" />
             <span>{{ suggestion }}</span>
           </button>
         </div>

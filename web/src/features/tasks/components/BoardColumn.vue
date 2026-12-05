@@ -32,6 +32,7 @@ const { t } = useI18n()
 const props = defineProps<{
   column: BoardColumnDto
   tasks: TaskDto[]
+  rollbackNonce?: number
   canMoveLeft?: boolean
   canMoveRight?: boolean
 }>()
@@ -64,8 +65,8 @@ const localTasks = ref<TaskDto[]>([...props.tasks])
 const isDragging = ref(false)
 
 watch(
-  () => props.tasks,
-  (newTasks) => {
+  [() => props.tasks, () => props.rollbackNonce],
+  ([newTasks]) => {
     if (!isDragging.value) {
       localTasks.value = [...newTasks]
     }
@@ -183,7 +184,8 @@ function onDragEnd(event: any) {
         <button
           type="button"
           class="p-1 rounded hover:bg-muted text-primary cursor-pointer shrink-0"
-          title="Lưu"
+          :title="t('common.save')"
+          :aria-label="t('common.save')"
           @mousedown.prevent="saveRename"
         >
           <Check class="h-3.5 w-3.5" />
@@ -191,7 +193,8 @@ function onDragEnd(event: any) {
         <button
           type="button"
           class="p-1 rounded hover:bg-muted text-muted-foreground cursor-pointer shrink-0"
-          title="Hủy"
+          :title="t('common.cancel')"
+          :aria-label="t('common.cancel')"
           @mousedown.prevent="cancelRename"
         >
           <X class="h-3.5 w-3.5" />
@@ -208,7 +211,7 @@ function onDragEnd(event: any) {
           />
           <h3
             class="text-xs sm:text-sm font-semibold text-foreground truncate cursor-pointer hover:text-primary transition-colors"
-            :title="formatColumnName(column.name, t) + ' (Nhấp đúp để đổi tên)'"
+            :title="`${formatColumnName(column.name, t)} (${t('tasks.renameColumnHint')})`"
             @dblclick="startRename"
           >
             {{ formatColumnName(column.name, t) }}
@@ -221,10 +224,12 @@ function onDragEnd(event: any) {
         <div class="flex items-center gap-0.5 shrink-0">
           <!-- Nút thêm nhanh task vào cột này -->
           <Button
+            type="button"
             variant="ghost"
             size="icon"
             class="h-7 w-7 text-muted-foreground hover:text-foreground rounded-md"
             :title="t('tasks.addTask')"
+            :aria-label="t('tasks.addTask')"
             @click="emit('addTask', column.id)"
           >
             <Plus class="h-3.5 w-3.5" />
@@ -235,9 +240,11 @@ function onDragEnd(event: any) {
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
                 class="h-7 w-7 text-muted-foreground hover:text-foreground rounded-md"
+                :aria-label="t('common.actions')"
               >
                 <MoreHorizontal class="h-3.5 w-3.5" />
               </Button>

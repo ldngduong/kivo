@@ -37,6 +37,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { getApiErrorMessage } from '@/lib/api/api-error'
 
 defineProps<{
   isCollapsed?: boolean
@@ -44,6 +46,10 @@ defineProps<{
 
 const { t } = useI18n()
 const workspaceStore = useWorkspaceStore()
+const { confirm, alert: showAlert } = useConfirmDialog()
+
+const isTouchDevice =
+  typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 
 // State cho Popover Combobox
 const isOpen = ref(false)
@@ -52,16 +58,19 @@ const isOpen = ref(false)
 const isCreateOpen = ref(false)
 const newWorkspaceName = ref('')
 const isCreating = ref(false)
+const createError = ref('')
 
 // State cho Dialog quản lý/chỉnh sửa
 const isManageOpen = ref(false)
 const editingWorkspaceId = ref('')
+const editingWorkspaceOriginalName = ref('')
 const editingWorkspaceName = ref('')
 const isUpdating = ref(false)
 const isDeleting = ref(false)
+const manageError = ref('')
 
 onMounted(async () => {
-  if (!workspaceStore.isInitialized) {
+  if (!workspaceStore.isInitialized && !workspaceStore.isLoading) {
     await workspaceStore.fetchWorkspaces()
   }
 })
@@ -73,18 +82,21 @@ function handleSelectWorkspace(wsId: string) {
 
 function handleOpenCreate() {
   isOpen.value = false
+  newWorkspaceName.value = ''
+  createError.value = ''
   isCreateOpen.value = true
 }
 
 async function handleCreateWorkspace() {
   if (!newWorkspaceName.value.trim() || isCreating.value) return
+  createError.value = ''
   try {
     isCreating.value = true
     await workspaceStore.createWorkspace(newWorkspaceName.value.trim())
     newWorkspaceName.value = ''
     isCreateOpen.value = false
   } catch (err) {
-    console.error('Lỗi khi tạo workspace:', err)
+    createError.value = getApiErrorMessage(err, t('common.error'))
   } finally {
     isCreating.value = false
   }
@@ -93,12 +105,15 @@ async function handleCreateWorkspace() {
 function openManageDialog(id: string, name: string) {
   isOpen.value = false
   editingWorkspaceId.value = id
+  editingWorkspaceOriginalName.value = name
   editingWorkspaceName.value = name
+  manageError.value = ''
   isManageOpen.value = true
 }
 
 async function handleUpdateWorkspace() {
-  if (!editingWorkspaceName.value.trim() || isUpdating.value) return
+  if (!editingWorkspaceName.value.trim() || isUpdating.value || isDeleting.value) return
+  manageError.value = ''
   try {
     isUpdating.value = true
     await workspaceStore.updateWorkspace(
@@ -107,26 +122,38 @@ async function handleUpdateWorkspace() {
     )
     isManageOpen.value = false
   } catch (err) {
-    console.error('Lỗi khi cập nhật workspace:', err)
+    manageError.value = getApiErrorMessage(err, t('common.error'))
   } finally {
     isUpdating.value = false
   }
 }
 
 async function handleDeleteWorkspace() {
+  if (isDeleting.value || isUpdating.value) return
   if (workspaceStore.workspaces.length <= 1) {
-    alert(t('workspace.manageDialog.deleteSingleError'))
+    await showAlert({
+      title: t('workspace.manageDialog.title'),
+      description: t('workspace.manageDialog.deleteSingleError'),
+    })
     return
   }
-  if (!confirm(t('workspace.manageDialog.deleteConfirm', { name: editingWorkspaceName.value }))) {
-    return
-  }
+  const confirmed = await confirm({
+    title: t('workspace.manageDialog.deleteButton'),
+    description: t('workspace.manageDialog.deleteConfirm', {
+      name: editingWorkspaceOriginalName.value,
+    }),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+
+  manageError.value = ''
   try {
     isDeleting.value = true
     await workspaceStore.deleteWorkspace(editingWorkspaceId.value)
     isManageOpen.value = false
   } catch (err) {
-    console.error('Lỗi khi xóa workspace:', err)
+    manageError.value = getApiErrorMessage(err, t('common.error'))
   } finally {
     isDeleting.value = false
   }
@@ -142,6 +169,8 @@ async function handleDeleteWorkspace() {
           type="button"
           role="combobox"
           :aria-expanded="isOpen"
+          :aria-label="workspaceStore.currentWorkspace?.name || t('workspace.switcher.defaultTitle')"
+          :title="workspaceStore.currentWorkspace?.name || t('workspace.switcher.defaultTitle')"
           class="w-full flex items-center gap-2 rounded-lg border border-border/40 bg-background/50 hover:bg-accent/60 p-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
           :class="isCollapsed ? 'justify-center' : 'justify-between'"
         >
@@ -164,23 +193,25 @@ async function handleDeleteWorkspace() {
       <PopoverContent
         align="start"
         :side="isCollapsed ? 'right' : 'bottom'"
-        class="w-60 p-0 rounded-lg shadow-md"
+        class="w-60 max-w-[calc(100vw-2rem)] p-0 rounded-lg shadow-md"
       >
         <Command>
           <CommandInput
             :placeholder="t('workspace.switcher.searchPlaceholder')"
+            :auto-focus="!isTouchDevice"
             class="h-8 text-xs"
           />
-          <CommandEmpty class="py-3 text-center text-xs text-muted-foreground">
-            {{ t('workspace.switcher.empty') }}
-          </CommandEmpty>
 
           <CommandList class="max-h-56 overflow-y-auto p-1">
+            <CommandEmpty class="py-3 text-center text-xs text-muted-foreground">
+              {{ t('workspace.switcher.empty') }}
+            </CommandEmpty>
+
             <CommandGroup :heading="t('workspace.switcher.heading')">
               <CommandItem
                 v-for="ws in workspaceStore.workspaces"
                 :key="ws.id"
-                :value="ws.name"
+                :value="`${ws.name} ${ws.id}`"
                 class="flex items-center justify-between text-xs px-2 py-1.5 rounded-md cursor-pointer"
                 :class="ws.id === workspaceStore.currentWorkspaceId ? 'bg-primary/10 text-primary font-medium' : ''"
                 @select="() => handleSelectWorkspace(ws.id)"
@@ -190,15 +221,17 @@ async function handleDeleteWorkspace() {
                 <div class="flex items-center gap-1 shrink-0 ml-2">
                   <button
                     type="button"
-                    class="p-0.5 hover:bg-accent rounded text-muted-foreground hover:text-foreground opacity-60 hover:opacity-100 transition-opacity cursor-pointer"
+                    class="p-0.5 hover:bg-accent rounded text-muted-foreground hover:text-foreground opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
                     :title="t('workspace.switcher.manageTooltip')"
+                    :aria-label="t('workspace.switcher.manageTooltip')"
+                    @pointerdown.stop
                     @click.stop="openManageDialog(ws.id, ws.name)"
                   >
-                    <Settings2 class="h-3 w-3" />
+                    <Settings2 class="size-3.5" />
                   </button>
                   <Check
                     v-if="ws.id === workspaceStore.currentWorkspaceId"
-                    class="h-3.5 w-3.5 text-primary ml-0.5"
+                    class="size-3.5 text-primary ml-0.5"
                   />
                 </div>
               </CommandItem>
@@ -249,7 +282,11 @@ async function handleDeleteWorkspace() {
             />
           </div>
 
-          <DialogFooter class="flex items-center justify-end gap-2 pt-2">
+          <p v-if="createError" class="text-xs text-destructive">
+            {{ createError }}
+          </p>
+
+          <DialogFooter class="flex-row items-center justify-end gap-2 pt-2">
             <Button
               type="button"
               variant="outline"
@@ -298,14 +335,18 @@ async function handleDeleteWorkspace() {
             />
           </div>
 
-          <DialogFooter class="flex items-center justify-between gap-2 pt-2">
+          <p v-if="manageError" class="text-xs text-destructive">
+            {{ manageError }}
+          </p>
+
+          <DialogFooter class="flex-row items-center justify-between sm:justify-between gap-2 pt-2">
             <!-- Nút xóa workspace -->
             <Button
               type="button"
               variant="ghost"
               size="sm"
               class="text-xs text-destructive hover:text-destructive hover:bg-destructive/10 rounded-lg gap-1.5"
-              :disabled="workspaceStore.workspaces.length <= 1 || isDeleting"
+              :disabled="workspaceStore.workspaces.length <= 1 || isDeleting || isUpdating"
               @click="handleDeleteWorkspace"
             >
               <Loader2 v-if="isDeleting" class="h-3.5 w-3.5 animate-spin" />
@@ -327,7 +368,7 @@ async function handleDeleteWorkspace() {
                 type="submit"
                 size="sm"
                 class="text-xs rounded-lg"
-                :disabled="!editingWorkspaceName.trim() || isUpdating"
+                :disabled="!editingWorkspaceName.trim() || isUpdating || isDeleting"
               >
                 <Loader2 v-if="isUpdating" class="h-3.5 w-3.5 animate-spin mr-1.5" />
                 <Pencil v-else class="h-3.5 w-3.5 mr-1.5" />

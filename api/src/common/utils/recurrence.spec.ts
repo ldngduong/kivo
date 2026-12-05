@@ -16,6 +16,13 @@ describe('recurrence utilities', () => {
   it('rejects unsupported sub-daily frequencies and invalid intervals', () => {
     expect(() => normalizeRecurrenceRule('FREQ=MINUTELY')).toThrow();
     expect(() => normalizeRecurrenceRule('FREQ=DAILY;INTERVAL=0')).toThrow();
+    expect(() => normalizeRecurrenceRule('FREQ=DAILY;BYHOUR=9')).toThrow();
+    expect(() => normalizeRecurrenceRule('FREQ=DAILY;BYMINUTE=15')).toThrow();
+    expect(() => normalizeRecurrenceRule('FREQ=DAILY;BYSECOND=0')).toThrow();
+    expect(() => normalizeRecurrenceRule('FREQ=DAILY;COUNT=5')).toThrow();
+    expect(() =>
+      normalizeRecurrenceRule('FREQ=DAILY;UNTIL=20270101T000000Z'),
+    ).toThrow();
     expect(() => normalizeRecurrenceRule('NOT_A_RULE')).toThrow();
   });
 

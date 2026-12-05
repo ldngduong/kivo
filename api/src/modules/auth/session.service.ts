@@ -189,19 +189,31 @@ export class SessionService {
       ip: string | null;
       userAgent: string | null;
       isCurrent: boolean;
+      familyId?: string;
     }> = [];
     const staleIds: string[] = [];
 
-    for (const id of ids) {
-      const raw = await this.redis.get(SESSION_KEY_PREFIX + id);
+    const keys = ids.map((id) => SESSION_KEY_PREFIX + id);
+    const values: Array<string | null> =
+      typeof client.mget === 'function' && keys.length > 0
+        ? await client.mget(...keys)
+        : await Promise.all(keys.map((k) => this.redis.get(k)));
+
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i]!;
+      const raw = values[i];
       if (!raw) {
         staleIds.push(id);
         continue;
       }
       try {
         const rec = JSON.parse(raw) as SessionRecord;
+        const familyRevoked = rec.familyId
+          ? Boolean(await this.redis.get(REVOKED_FAMILY_PREFIX + rec.familyId))
+          : false;
         if (
           rec.userId !== userId ||
+          familyRevoked ||
           Date.parse(rec.absoluteExpiresAt) <= now ||
           Date.parse(rec.idleExpiresAt) <= now ||
           (revokedBefore > 0 && Date.parse(rec.createdAt) < revokedBefore)
@@ -217,6 +229,7 @@ export class SessionService {
           ip: rec.ip ?? null,
           userAgent: rec.userAgent ?? null,
           isCurrent: rec.id === currentSessionId,
+          familyId: rec.familyId,
         });
       } catch {
         staleIds.push(id);
@@ -227,9 +240,12 @@ export class SessionService {
       await client.srem(indexKey, ...staleIds).catch(() => undefined);
     }
 
-    return active.sort(
-      (a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
-    );
+    return active
+      .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
+      .map(({ familyId: _familyId, ...pub }) => {
+        void _familyId;
+        return pub;
+      });
   }
 
   async revokeUserSession(
@@ -241,16 +257,25 @@ export class SessionService {
       await this.untrackUserSession(userId, targetSessionId);
       return false;
     }
+    let familyId: string | undefined;
     try {
       const rec = JSON.parse(raw) as SessionRecord;
       if (rec.userId !== userId) {
         return false;
       }
+      familyId = rec.familyId;
     } catch {
       return false;
     }
     await this.redis.delete(SESSION_KEY_PREFIX + targetSessionId);
     await this.untrackUserSession(userId, targetSessionId);
+    if (familyId) {
+      await this.redis.set(
+        REVOKED_FAMILY_PREFIX + familyId,
+        '1',
+        this.config.refreshTokenTtlMs,
+      );
+    }
     return true;
   }
 
@@ -262,9 +287,10 @@ export class SessionService {
     let count = 0;
     for (const s of active) {
       if (s.id === keepSessionId) continue;
-      await this.redis.delete(SESSION_KEY_PREFIX + s.id);
-      await this.untrackUserSession(userId, s.id);
-      count += 1;
+      const revoked = await this.revokeUserSession(userId, s.id);
+      if (revoked) {
+        count += 1;
+      }
     }
     return count;
   }

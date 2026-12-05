@@ -21,7 +21,7 @@ export function setupSwagger(
   config: AppConfigService,
 ): void {
   const builder = new DocumentBuilder()
-    .setTitle('MyWorkspace API')
+    .setTitle('Kivo API')
     .setVersion('1.0.0')
     .addCookieAuth(sessionCookieName(config), undefined, 'session')
     .addTag('auth')

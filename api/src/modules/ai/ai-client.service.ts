@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import ipaddr from 'ipaddr.js';
 import { AppException, ErrorCode } from '../../common/errors/app-exception.js';
-import { describeError } from '../../common/utils/redact.js';
+import { describeError, redactSecrets } from '../../common/utils/redact.js';
 import {
   parseSafeHttpUrl,
   resolvePublicAddresses,
@@ -9,13 +10,35 @@ import {
 import type { AiProviderConfig } from '../settings/provider-config.service.js';
 
 const AI_TIMEOUT_MS = 30_000;
+const MAX_AI_RESPONSE_BYTES = 2 * 1024 * 1024;
+const BLOCKED_LOCAL_RANGES = new Set([
+  'linkLocal',
+  'unspecified',
+  'carrierGradeNat',
+  'multicast',
+  'broadcast',
+  'reserved',
+]);
+
+function isMetadataOrLinkLocalHost(hostname: string): boolean {
+  const bare = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (bare === 'metadata.google.internal' || bare === 'metadata.goog') {
+    return true;
+  }
+  if (ipaddr.isValid(bare)) {
+    const parsed = ipaddr.process(bare);
+    return BLOCKED_LOCAL_RANGES.has(parsed.range());
+  }
+  return false;
+}
 
 @Injectable()
 export class AiClientService {
   /**
    * Validates outbound AI URLs.
    * Remote providers enforce strict SSRF public-DNS validation; `ollama` is
-   * explicitly allowed to target local/self-hosted LAN endpoints.
+   * allowed to target localhost/self-hosted LAN endpoints while still blocking
+   * cloud metadata/link-local addresses and embedded credentials.
    */
   private async validateBaseUrl(config: AiProviderConfig): Promise<string> {
     const clean = config.baseUrl.trim().replace(/\/+$/, '');
@@ -30,6 +53,20 @@ export class AiClientService {
         throw new AppException(
           ErrorCode.BlockedUrl,
           'Ollama URL must use http:// or https://',
+          400,
+        );
+      }
+      if (parsed.username || parsed.password) {
+        throw new AppException(
+          ErrorCode.BlockedUrl,
+          'Ollama URL must not embed credentials',
+          400,
+        );
+      }
+      if (isMetadataOrLinkLocalHost(parsed.hostname)) {
+        throw new AppException(
+          ErrorCode.BlockedUrl,
+          'Blocked metadata or link-local address',
           400,
         );
       }
@@ -195,14 +232,60 @@ export class AiClientService {
     }
 
     if (!response.ok) {
-      const body = await response.text().catch(() => '');
+      const body = await this.readBoundedText(response, 1_024).catch(() => '');
       throw new AppException(
         ErrorCode.ChannelUnreachable,
-        `AI provider returned HTTP ${response.status}: ${body.slice(0, 200)}`,
+        `AI provider returned HTTP ${response.status}: ${redactSecrets(body).slice(0, 200)}`,
         502,
       );
     }
 
-    return (await response.json()) as T;
+    const rawText = await this.readBoundedText(response, MAX_AI_RESPONSE_BYTES);
+    try {
+      return JSON.parse(rawText) as T;
+    } catch {
+      throw new AppException(
+        ErrorCode.ChannelUnreachable,
+        'AI provider returned malformed JSON',
+        502,
+      );
+    }
+  }
+
+  private async readBoundedText(
+    response: Response,
+    maxBytes: number,
+  ): Promise<string> {
+    const contentLength = Number(response.headers.get('content-length') ?? 0);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      throw new AppException(
+        ErrorCode.ChannelUnreachable,
+        'AI provider response exceeded size limit',
+        502,
+      );
+    }
+    const reader = response.body?.getReader();
+    if (!reader) {
+      return (await response.text()).slice(0, maxBytes);
+    }
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        received += value.byteLength;
+        if (received > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new AppException(
+            ErrorCode.ChannelUnreachable,
+            'AI provider response exceeded size limit',
+            502,
+          );
+        }
+        chunks.push(value);
+      }
+    }
+    return Buffer.concat(chunks).toString('utf8');
   }
 }

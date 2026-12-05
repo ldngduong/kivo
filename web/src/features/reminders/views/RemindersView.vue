@@ -34,6 +34,8 @@ import {
   useSnoozeReminder,
   useUpdateReminder,
 } from '../mutations/reminder.mutations'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { getApiErrorMessage } from '@/lib/api/api-error'
 import type {
   CreateReminderInput,
   ReminderDto,
@@ -47,13 +49,19 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const workspaceStore = useWorkspaceStore()
+const { confirm } = useConfirmDialog()
+const actionError = ref('')
 
 // Deep-link workspace switch
 watch(
   () => route.query.workspaceId,
   (wsId) => {
-    if (typeof wsId === 'string' && wsId && wsId !== workspaceStore.currentWorkspaceId) {
-      workspaceStore.switchWorkspace(wsId)
+    if (typeof wsId === 'string' && wsId) {
+      if (wsId !== workspaceStore.currentWorkspaceId) {
+        workspaceStore.switchWorkspace(wsId)
+      }
+      const { workspaceId: _ignored, ...rest } = route.query
+      void router.replace({ query: rest })
     }
   },
   { immediate: true },
@@ -62,9 +70,21 @@ watch(
 const statusFilter = ref<'ALL' | ReminderStatus>('PENDING')
 const page = ref(1)
 
-watch([statusFilter, () => workspaceStore.currentWorkspaceId], () => {
+watch(statusFilter, () => {
   page.value = 1
 })
+
+watch(
+  () => workspaceStore.currentWorkspaceId,
+  () => {
+    page.value = 1
+    isFormOpen.value = false
+    reminderToEdit.value = null
+    isDeliveriesOpen.value = false
+    deliveriesReminder.value = null
+    actionError.value = ''
+  },
+)
 
 const queryParams = computed<RemindersQueryParams>(() => ({
   status: statusFilter.value === 'ALL' ? undefined : statusFilter.value,
@@ -128,17 +148,35 @@ async function handleSubmit(
   }
 }
 
-function handleCancel(reminder: ReminderDto) {
-  if (confirm(t('reminders.cancelConfirm'))) {
-    cancelMutation.mutate(reminder.id)
-  }
+async function handleCancel(reminder: ReminderDto) {
+  const confirmed = await confirm({
+    title: t('common.cancel'),
+    description: t('reminders.cancelConfirm'),
+    confirmLabel: t('common.confirm'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+  actionError.value = ''
+  cancelMutation.mutate(reminder.id, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
 }
 
 function handleSnooze(reminder: ReminderDto, preset: SnoozeReminderInput['preset']) {
-  snoozeMutation.mutate({
-    id: reminder.id,
-    input: { preset },
-  })
+  actionError.value = ''
+  snoozeMutation.mutate(
+    {
+      id: reminder.id,
+      input: { preset },
+    },
+    {
+      onError: (err) => {
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 
 function openTarget(reminder: ReminderDto) {
@@ -150,17 +188,15 @@ function openTarget(reminder: ReminderDto) {
 }
 
 function formatScheduled(reminder: ReminderDto) {
+  const loc = locale.value === 'vi' ? 'vi-VN' : 'en-US'
   try {
-    return new Date(reminder.scheduledAt).toLocaleString(
-      locale.value === 'vi' ? 'vi-VN' : 'en-US',
-      {
-        timeZone: reminder.timezone,
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      },
-    )
+    return new Date(reminder.scheduledAt).toLocaleString(loc, {
+      timeZone: reminder.timezone,
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    })
   } catch {
-    return new Date(reminder.scheduledAt).toLocaleString()
+    return new Date(reminder.scheduledAt).toLocaleString(loc)
   }
 }
 
@@ -180,6 +216,13 @@ function statusBadgeClass(status: ReminderStatus) {
 
 <template>
   <div class="h-full flex flex-col space-y-4 select-none">
+    <p
+      v-if="actionError"
+      class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+    >
+      {{ actionError }}
+    </p>
+
     <!-- Top bar -->
     <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
       <div class="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5">

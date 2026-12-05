@@ -76,17 +76,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col space-y-4 select-none w-full">
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-2 border-b border-border/30 flex-shrink-0">
-      <div>
-        <h1 class="text-lg sm:text-xl font-bold tracking-tight text-foreground">
-          {{ t('settings.title') }}
-        </h1>
-        <p class="text-xs text-muted-foreground mt-0.5">
-          {{ t('settings.subtitle') }}
-        </p>
-      </div>
-    </div>
+  <div class="h-full flex flex-col space-y-4 w-full">
+    <p class="text-xs text-muted-foreground pb-2 border-b border-border/30 flex-shrink-0">
+      {{ t('settings.subtitle') }}
+    </p>
 
     <div
       v-if="successMessage"

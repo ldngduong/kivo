@@ -33,15 +33,32 @@ function formatIcsUtc(date: Date): string {
 }
 
 /**
- * Folds long RFC 5545 content lines at 75 octets using CRLF + single space.
+ * Folds long RFC 5545 content lines at 75 UTF-8 octets on code-point boundaries
+ * using CRLF + single space so multi-byte Vietnamese/emoji text stays valid.
  */
 function foldIcsLine(line: string): string {
-  if (line.length <= 74) {
+  if (Buffer.byteLength(line, 'utf8') <= 75) {
     return line;
   }
   const chunks: string[] = [];
-  for (let i = 0; i < line.length; i += 73) {
-    chunks.push(i === 0 ? line.slice(0, 74) : ` ${line.slice(i, i + 73)}`);
+  let current = '';
+  let currentBytes = 0;
+  let limit = 75;
+
+  for (const ch of line) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (currentBytes + chBytes > limit && current.length > 0) {
+      chunks.push(chunks.length === 0 ? current : ` ${current}`);
+      current = ch;
+      currentBytes = chBytes;
+      limit = 74; // account for leading folding space
+    } else {
+      current += ch;
+      currentBytes += chBytes;
+    }
+  }
+  if (current.length > 0) {
+    chunks.push(chunks.length === 0 ? current : ` ${current}`);
   }
   return chunks.join('\r\n');
 }

@@ -23,27 +23,28 @@ const { t } = useI18n()
     >
       <DialogTitle class="sr-only">{{ t('tasks.form.coverLabel') }}</DialogTitle>
       <DialogDescription class="sr-only">{{ t('tasks.lightbox.openOriginal') }}</DialogDescription>
-      <div class="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center gap-3">
-        <button
-          type="button"
-          class="absolute -top-11 right-0 p-2 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors cursor-pointer shadow-md"
-          :title="t('tasks.lightbox.close')"
-          @click="emit('close')"
-        >
-          <X class="h-5 w-5" />
-        </button>
+      <div class="relative max-w-4xl w-full max-h-[90dvh] flex flex-col items-center gap-3">
+        <div class="relative w-full flex items-center justify-center max-h-[82dvh] overflow-hidden rounded-lg bg-black/70 border border-white/10 shadow-2xl">
+          <button
+            type="button"
+            class="absolute top-2.5 right-2.5 z-10 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white transition-colors cursor-pointer shadow-md"
+            :title="t('tasks.lightbox.close')"
+            :aria-label="t('tasks.lightbox.close')"
+            @click="emit('close')"
+          >
+            <X class="h-5 w-5" />
+          </button>
 
-        <div class="w-full flex items-center justify-center max-h-[85vh] overflow-hidden rounded-lg bg-black/60 border border-white/10 shadow-2xl">
           <img
             :src="imageUrl?.startsWith('blob:') ? imageUrl : resolveImageUrl(imageUrl)"
-            alt="Preview"
-            class="w-full sm:w-auto max-h-[82vh] object-contain rounded-lg select-none"
+            :alt="t('tasks.form.coverLabel')"
+            class="w-full sm:w-auto max-h-[80dvh] object-contain rounded-lg select-none"
           />
         </div>
 
         <div
           v-if="imageUrl && !imageUrl.startsWith('blob:')"
-          class="flex items-center justify-end w-full px-2 text-xs text-white/70"
+          class="flex items-center justify-end w-full px-2 text-xs text-white/80"
         >
           <a
             :href="resolveImageUrl(imageUrl)"

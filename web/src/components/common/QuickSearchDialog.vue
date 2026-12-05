@@ -349,10 +349,13 @@ function clearFocusTimer() {
   }
 }
 
+const searchError = ref('')
+
 // Trigger search when query changes
 watch(debouncedQuery, async (query) => {
   const seq = ++searchSeq
   const term = query.trim()
+  searchError.value = ''
   if (!term || term.startsWith('>')) {
     tasks.value = []
     bookmarks.value = []
@@ -371,9 +374,9 @@ watch(debouncedQuery, async (query) => {
     reminders.value = res.reminders || []
     notes.value = res.notes || []
     activeIndex.value = 0
-  } catch (err) {
+  } catch {
     if (seq !== searchSeq) return
-    console.error('Lỗi tìm kiếm nhanh:', err)
+    searchError.value = t('common.error')
     tasks.value = []
     bookmarks.value = []
     reminders.value = []
@@ -393,6 +396,7 @@ watch(
     searchSeq += 1
     if (isOpen) {
       searchQuery.value = ''
+      searchError.value = ''
       tasks.value = []
       bookmarks.value = []
       reminders.value = []
@@ -459,6 +463,7 @@ function formatDate(isoDate: string | null): string {
   if (!isoDate) return ''
   try {
     const d = new Date(isoDate)
+    if (Number.isNaN(d.getTime())) return ''
     return d.toLocaleDateString(uiStore.currentLocale === 'vi' ? 'vi-VN' : 'en-US', {
       month: 'short',
       day: 'numeric',
@@ -477,7 +482,7 @@ function openExternalUrl(e: MouseEvent, url: string) {
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent
-      class="p-0 sm:max-w-2xl overflow-hidden gap-0 border-border/80 bg-background/95 backdrop-blur-md shadow-2xl rounded-2xl"
+      class="p-0 sm:max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden gap-0 border-border/80 bg-background/95 backdrop-blur-md shadow-2xl rounded-2xl"
       :show-close-button="false"
     >
       <DialogHeader class="sr-only">
@@ -486,12 +491,13 @@ function openExternalUrl(e: MouseEvent, url: string) {
       </DialogHeader>
 
       <!-- Thanh tìm kiếm Header -->
-      <div class="flex items-center px-4 h-13 border-b border-border/60 gap-3">
+      <div class="flex items-center px-4 h-13 border-b border-border/60 gap-3 shrink-0">
         <Search class="h-4 w-4 text-muted-foreground shrink-0" />
         <input
           ref="inputRef"
           v-model="searchQuery"
           type="text"
+          :aria-label="t('quickSearch.placeholder')"
           class="flex-1 bg-transparent border-0 outline-none text-sm text-foreground placeholder:text-muted-foreground/70 font-sans"
           :placeholder="t('quickSearch.placeholder')"
           @keydown="handleKeyDown"
@@ -502,6 +508,7 @@ function openExternalUrl(e: MouseEvent, url: string) {
           <button
             v-else-if="searchQuery"
             type="button"
+            :aria-label="t('common.cancel')"
             class="h-6 w-6 rounded-md hover:bg-muted/80 flex items-center justify-center text-muted-foreground transition-colors cursor-pointer"
             @click="searchQuery = ''"
           >
@@ -518,12 +525,18 @@ function openExternalUrl(e: MouseEvent, url: string) {
       <!-- Danh sách kết quả -->
       <div
         ref="listContainerRef"
-        class="max-h-[380px] overflow-y-auto p-2 scroll-py-2 divide-y divide-border/20"
+        class="flex-1 min-h-0 max-h-[380px] overflow-y-auto p-2 scroll-py-2 divide-y divide-border/20"
       >
+        <!-- Lỗi tìm kiếm -->
+        <div v-if="searchError" class="py-10 text-center text-xs text-destructive px-4">
+          {{ searchError }}
+        </div>
+
         <!-- Khi đang tìm kiếm lần đầu và chưa có kết quả nào -->
         <div
-          v-if="
-            isSearching &&
+          v-else-if="
+            (isSearching || searchQuery.trim() !== debouncedQuery.trim()) &&
+            !searchQuery.trim().startsWith('>') &&
             tasks.length === 0 &&
             bookmarks.length === 0 &&
             reminders.length === 0 &&
@@ -539,6 +552,7 @@ function openExternalUrl(e: MouseEvent, url: string) {
         <div
           v-else-if="
             searchQuery.trim().length > 0 &&
+            searchQuery.trim() === debouncedQuery.trim() &&
             !isSearching &&
             tasks.length === 0 &&
             bookmarks.length === 0 &&

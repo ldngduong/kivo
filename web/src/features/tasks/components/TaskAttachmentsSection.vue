@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Download, FileText, Loader2, Paperclip, Trash2, Upload } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
   deleteAttachment,
@@ -18,26 +19,44 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const attachments = ref<AttachmentDto[]>([])
 const isLoading = ref(false)
 const isUploading = ref(false)
+const deletingId = ref<string | null>(null)
 const errorMsg = ref('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
+let fetchSeq = 0
+
+function currentTargetKey() {
+  return `${props.taskId ?? ''}:${props.noteId ?? ''}`
+}
 
 async function fetchAttachments() {
-  if (!props.taskId && !props.noteId) return
+  if (!props.taskId && !props.noteId) {
+    attachments.value = []
+    return
+  }
+  const seq = ++fetchSeq
   isLoading.value = true
   errorMsg.value = ''
   try {
-    attachments.value = await listAttachments({
+    const data = await listAttachments({
       taskId: props.taskId,
       noteId: props.noteId,
     })
+    if (seq === fetchSeq) {
+      attachments.value = data
+    }
   } catch (err) {
-    errorMsg.value = getApiErrorMessage(err, t('common.error'))
+    if (seq === fetchSeq) {
+      errorMsg.value = getApiErrorMessage(err, t('common.error'))
+    }
   } finally {
-    isLoading.value = false
+    if (seq === fetchSeq) {
+      isLoading.value = false
+    }
   }
 }
 
@@ -53,7 +72,8 @@ async function handleFileSelect(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!file || isUploading.value) return
+  const targetKey = currentTargetKey()
   isUploading.value = true
   errorMsg.value = ''
   try {
@@ -61,21 +81,36 @@ async function handleFileSelect(event: Event) {
       taskId: props.taskId,
       noteId: props.noteId,
     })
-    attachments.value = [created, ...attachments.value]
+    if (currentTargetKey() === targetKey) {
+      attachments.value = [created, ...attachments.value]
+    }
   } catch (err) {
-    errorMsg.value = getApiErrorMessage(err, t('tasks.form.uploadFailed'))
+    if (currentTargetKey() === targetKey) {
+      errorMsg.value = getApiErrorMessage(err, t('tasks.form.uploadFailed'))
+    }
   } finally {
     isUploading.value = false
   }
 }
 
-async function handleDelete(id: string) {
+async function handleDelete(item: AttachmentDto) {
+  if (deletingId.value) return
+  const confirmed = await confirm({
+    title: t('common.delete'),
+    description: t('attachments.deleteConfirm', { name: item.filename }),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+  deletingId.value = item.id
   errorMsg.value = ''
   try {
-    await deleteAttachment(id)
-    attachments.value = attachments.value.filter((item) => item.id !== id)
+    await deleteAttachment(item.id)
+    attachments.value = attachments.value.filter((a) => a.id !== item.id)
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
+  } finally {
+    deletingId.value = null
   }
 }
 
@@ -132,16 +167,20 @@ function formatSize(bytes: number): string {
             rel="noopener noreferrer"
             class="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
             :title="t('attachments.download')"
+            :aria-label="t('attachments.download')"
           >
             <Download class="h-3 w-3" />
           </a>
           <button
             type="button"
-            class="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+            class="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer disabled:opacity-50"
             :title="t('common.delete')"
-            @click="handleDelete(item.id)"
+            :aria-label="t('common.delete')"
+            :disabled="deletingId === item.id"
+            @click="handleDelete(item)"
           >
-            <Trash2 class="h-3 w-3" />
+            <Loader2 v-if="deletingId === item.id" class="h-3 w-3 animate-spin" />
+            <Trash2 v-else class="h-3 w-3" />
           </button>
         </div>
       </div>

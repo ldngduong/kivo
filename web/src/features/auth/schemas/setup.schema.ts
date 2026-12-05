@@ -1,28 +1,34 @@
 import { z } from 'zod'
 
-export const setupSchema = z
-  .object({
-    displayName: z
-      .string()
-      .trim()
-      .min(1, 'Vui lòng nhập tên hiển thị')
-      .max(80, 'Tên hiển thị tối đa 80 ký tự'),
-    email: z
-      .string()
-      .trim()
-      .min(1, 'Email không được để trống')
-      .email('Địa chỉ email không đúng định dạng'),
-    password: z
-      .string()
-      .min(12, 'Mật khẩu phải có ít nhất 12 ký tự theo chuẩn bảo mật')
-      .max(128, 'Mật khẩu tối đa 128 ký tự'),
-    confirmPassword: z.string().min(1, 'Vui lòng xác nhận lại mật khẩu'),
-    timezone: z.string().min(1, 'Múi giờ không được để trống'),
-    setupToken: z.string().trim().optional(),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'Mật khẩu xác nhận không khớp',
-    path: ['confirmPassword'],
-  })
+type TranslateFn = (key: string) => string
+
+export function createSetupSchema(t: TranslateFn) {
+  return z
+    .object({
+      displayName: z
+        .string()
+        .trim()
+        .min(1, t('validation.displayNameRequired'))
+        .max(80, t('validation.displayNameMax')),
+      email: z
+        .string()
+        .trim()
+        .min(1, t('validation.emailRequired'))
+        .email(t('validation.emailInvalid')),
+      password: z
+        .string()
+        .min(12, t('validation.passwordMin12'))
+        .max(128, t('validation.passwordMax128')),
+      confirmPassword: z.string().min(1, t('validation.confirmPasswordRequired')),
+      timezone: z.string().min(1, t('validation.timezoneRequired')),
+      setupToken: z.string().trim().optional(),
+    })
+    .refine((data) => data.password === data.confirmPassword, {
+      message: t('validation.passwordMismatch'),
+      path: ['confirmPassword'],
+    })
+}
+
+export const setupSchema = createSetupSchema((key) => key)
 
 export type SetupFormValues = z.infer<typeof setupSchema>

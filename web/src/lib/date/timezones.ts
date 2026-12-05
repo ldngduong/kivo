@@ -4,6 +4,21 @@ export interface TimezoneOption {
   searchKey: string
 }
 
+const FALLBACK_TIMEZONES = [
+  'UTC',
+  'Asia/Bangkok',
+  'Asia/Ho_Chi_Minh',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Asia/Seoul',
+  'Europe/London',
+  'Europe/Paris',
+  'Europe/Berlin',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+]
+
 let cachedTimezones: TimezoneOption[] | null = null
 
 export function getAllTimezones(): TimezoneOption[] {
@@ -19,20 +34,11 @@ export function getAllTimezones(): TimezoneOption[] {
       rawList = Intl.supportedValuesOf('timeZone')
     }
   } catch {
-    rawList = [
-      'UTC',
-      'Asia/Bangkok',
-      'Asia/Ho_Chi_Minh',
-      'Asia/Tokyo',
-      'Asia/Singapore',
-      'Asia/Seoul',
-      'Europe/London',
-      'Europe/Paris',
-      'Europe/Berlin',
-      'America/New_York',
-      'America/Los_Angeles',
-      'Australia/Sydney',
-    ]
+    rawList = []
+  }
+
+  if (rawList.length === 0) {
+    rawList = FALLBACK_TIMEZONES
   }
 
   cachedTimezones = rawList.map((tz) => {

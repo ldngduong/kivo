@@ -41,6 +41,21 @@ describe('redactSecrets', () => {
     );
   });
 
+  it('removes provider API keys and Kivo PATs', () => {
+    expect(
+      redactSecrets(
+        'OpenAI sk-proj-1234567890abcdef123456 Anthropic sk-ant-api03-abcdef1234567890',
+      ),
+    ).toBe('OpenAI [redacted-key] Anthropic [redacted-key]');
+    expect(
+      redactSecrets(
+        'Resend re_1234567890abcdef Firecrawl fc-1234567890abcdef Kivo kivo_abcdef1234567890',
+      ),
+    ).toBe(
+      'Resend [redacted-key] Firecrawl [redacted-key] Kivo [redacted-key]',
+    );
+  });
+
   it('describes unknown errors without leaking secrets', () => {
     expect(describeError(new Error('password=hunter2'))).toBe(
       'password=[redacted]',

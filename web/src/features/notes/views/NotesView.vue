@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { refDebounced } from '@vueuse/core'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Archive,
   ArchiveRestore,
+  ArrowLeft,
   Check,
   Eye,
   FileText,
@@ -22,8 +23,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import TaskAttachmentsSection from '@/features/tasks/components/TaskAttachmentsSection.vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { renderMarkdown } from '@/lib/markdown'
 import { uploadImage } from '@/lib/api/storage.api'
+import { resolveImageUrl } from '@/features/tasks/utils/task.utils'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import { useWorkspaceStore } from '@/stores/workspace.store'
 import {
@@ -42,11 +45,14 @@ const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const workspaceStore = useWorkspaceStore()
+const { confirm } = useConfirmDialog()
 
 const searchQuery = ref('')
 const debouncedSearch = refDebounced(searchQuery, 300)
 const showArchived = ref(false)
 const activeNoteId = ref<string | null>(null)
+const deepLinkNote = ref<NoteDto | null>(null)
+const mobileShowEditor = ref(false)
 const editorMode = ref<'write' | 'preview'>('write')
 
 // Draft editor state
@@ -57,11 +63,13 @@ const lastSyncedUpdatedAt = ref<string | null>(null)
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const errorMsg = ref('')
 const isCreating = ref(false)
+const isMutatingNote = ref(false)
 const isUploadingImg = ref(false)
 const imageInputRef = ref<HTMLInputElement | null>(null)
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+let hasPendingAutosave = false
 
-const { data: notesResponse, isLoading } = useQuery({
+const { data: notesResponse, isLoading, isError } = useQuery({
   queryKey: computed(() => [
     'notes',
     workspaceStore.currentWorkspaceId,
@@ -78,18 +86,77 @@ const { data: notesResponse, isLoading } = useQuery({
 })
 
 const notes = computed(() => notesResponse.value?.data ?? [])
-const activeNote = computed(() => notes.value.find((n) => n.id === activeNoteId.value) ?? null)
+const activeNote = computed(() => {
+  if (!activeNoteId.value) return null
+  return (
+    notes.value.find((n) => n.id === activeNoteId.value) ??
+    (deepLinkNote.value?.id === activeNoteId.value ? deepLinkNote.value : null)
+  )
+})
 
-function selectNote(note: NoteDto) {
+const renderedMarkdown = computed(() => renderMarkdown(draftContent.value))
+
+function clearAutosaveTimer() {
   if (autosaveTimer) {
     clearTimeout(autosaveTimer)
     autosaveTimer = null
   }
+}
+
+async function flushPendingAutosave() {
+  if (!hasPendingAutosave) return
+  clearAutosaveTimer()
+  await persistCurrentNote()
+}
+
+onUnmounted(() => {
+  clearAutosaveTimer()
+})
+
+function clearNoteIdQuery() {
+  if (route.query.noteId) {
+    const { noteId: _ignored, ...rest } = route.query
+    void router.replace({ query: rest })
+  }
+}
+
+function applySelectedNote(note: NoteDto, fromDeepLink = false) {
   activeNoteId.value = note.id
+  deepLinkNote.value = fromDeepLink ? note : null
   draftTitle.value = note.title
   draftContent.value = note.content
   draftTags.value = note.tags.join(', ')
   lastSyncedUpdatedAt.value = note.updatedAt
+  saveState.value = 'idle'
+  errorMsg.value = ''
+  hasPendingAutosave = false
+  mobileShowEditor.value = true
+}
+
+async function selectNote(note: NoteDto, options?: { fromDeepLink?: boolean }) {
+  if (activeNoteId.value && activeNoteId.value !== note.id) {
+    await flushPendingAutosave()
+  } else {
+    clearAutosaveTimer()
+  }
+  if (!options?.fromDeepLink) {
+    clearNoteIdQuery()
+  }
+  applySelectedNote(note, Boolean(options?.fromDeepLink))
+}
+
+async function switchTab(archived: boolean) {
+  if (showArchived.value === archived) return
+  await flushPendingAutosave()
+  clearNoteIdQuery()
+  showArchived.value = archived
+  activeNoteId.value = null
+  deepLinkNote.value = null
+  mobileShowEditor.value = false
+  draftTitle.value = ''
+  draftContent.value = ''
+  draftTags.value = ''
+  lastSyncedUpdatedAt.value = null
   saveState.value = 'idle'
   errorMsg.value = ''
 }
@@ -97,40 +164,60 @@ function selectNote(note: NoteDto) {
 watch(
   () => workspaceStore.currentWorkspaceId,
   () => {
+    clearAutosaveTimer()
+    hasPendingAutosave = false
+    searchQuery.value = ''
+    showArchived.value = false
     activeNoteId.value = null
+    deepLinkNote.value = null
+    mobileShowEditor.value = false
     draftTitle.value = ''
     draftContent.value = ''
     draftTags.value = ''
+    lastSyncedUpdatedAt.value = null
+    saveState.value = 'idle'
+    errorMsg.value = ''
   },
 )
 
 // Deep-link ?noteId=... or auto-select first note
+const openingNoteId = ref<string | null>(null)
 watch(
   [() => route.query.noteId, notes],
   async ([noteIdQuery, list]) => {
     if (typeof noteIdQuery === 'string' && noteIdQuery) {
+      if (activeNoteId.value === noteIdQuery) return
       const found = list.find((n) => n.id === noteIdQuery)
       if (found) {
-        if (activeNoteId.value !== found.id) selectNote(found)
+        await selectNote(found, { fromDeepLink: true })
         return
       }
+      if (openingNoteId.value === noteIdQuery) return
+      openingNoteId.value = noteIdQuery
       try {
         const fetched = await getNote(noteIdQuery)
-        selectNote(fetched)
+        if (fetched.isArchived !== showArchived.value) {
+          showArchived.value = fetched.isArchived
+        }
+        await selectNote(fetched, { fromDeepLink: true })
       } catch {
-        const { noteId: _ignored, ...rest } = route.query
-        void router.replace({ query: rest })
+        clearNoteIdQuery()
+      } finally {
+        openingNoteId.value = null
       }
       return
     }
     if (!activeNoteId.value && list.length > 0 && list[0]) {
-      selectNote(list[0])
+      applySelectedNote(list[0], false)
+      mobileShowEditor.value = false
     }
   },
   { immediate: true },
 )
 
 async function handleCreateNote() {
+  if (isCreating.value) return
+  await flushPendingAutosave()
   isCreating.value = true
   errorMsg.value = ''
   try {
@@ -138,8 +225,10 @@ async function handleCreateNote() {
       title: t('notes.untitled'),
       content: '',
     })
+    clearNoteIdQuery()
+    showArchived.value = false
     await queryClient.invalidateQueries({ queryKey: ['notes'] })
-    selectNote(created)
+    applySelectedNote(created, true)
     editorMode.value = 'write'
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
@@ -150,75 +239,124 @@ async function handleCreateNote() {
 
 function scheduleAutosave() {
   if (!activeNoteId.value) return
-  if (autosaveTimer) clearTimeout(autosaveTimer)
+  hasPendingAutosave = true
+  clearAutosaveTimer()
   autosaveTimer = setTimeout(() => {
     void persistCurrentNote()
   }, 650)
 }
 
 async function persistCurrentNote() {
-  if (!activeNoteId.value) return
+  const targetNoteId = activeNoteId.value
+  if (!targetNoteId) return
+  hasPendingAutosave = false
+  clearAutosaveTimer()
+
   const titleClean = draftTitle.value.trim() || t('notes.untitled')
+  const contentSnapshot = draftContent.value
   const parsedTags = draftTags.value
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
+  const expectedAt = lastSyncedUpdatedAt.value ?? undefined
 
   saveState.value = 'saving'
   errorMsg.value = ''
   try {
-    const updated = await updateNote(activeNoteId.value, {
+    const updated = await updateNote(targetNoteId, {
       title: titleClean,
-      content: draftContent.value,
+      content: contentSnapshot,
       tags: parsedTags,
-      expectedUpdatedAt: lastSyncedUpdatedAt.value ?? undefined,
+      expectedUpdatedAt: expectedAt,
     })
-    lastSyncedUpdatedAt.value = updated.updatedAt
-    saveState.value = 'saved'
+    if (activeNoteId.value === targetNoteId) {
+      lastSyncedUpdatedAt.value = updated.updatedAt
+      if (deepLinkNote.value?.id === targetNoteId) {
+        deepLinkNote.value = updated
+      }
+      saveState.value = 'saved'
+    }
     await queryClient.invalidateQueries({ queryKey: ['notes'] })
   } catch (err) {
-    saveState.value = 'error'
-    errorMsg.value = getApiErrorMessage(err, t('common.error'))
+    if (activeNoteId.value === targetNoteId) {
+      saveState.value = 'error'
+      errorMsg.value = getApiErrorMessage(err, t('common.error'))
+    }
   }
 }
 
 async function handleTogglePin() {
-  if (!activeNote.value) return
+  if (!activeNote.value || isMutatingNote.value) return
+  const targetId = activeNote.value.id
+  const nextPinned = !activeNote.value.isPinned
+  isMutatingNote.value = true
+  errorMsg.value = ''
   try {
-    const updated = await updateNote(activeNote.value.id, {
-      isPinned: !activeNote.value.isPinned,
-    })
-    lastSyncedUpdatedAt.value = updated.updatedAt
+    const updated = await updateNote(targetId, { isPinned: nextPinned })
+    if (activeNoteId.value === targetId) {
+      lastSyncedUpdatedAt.value = updated.updatedAt
+      if (deepLinkNote.value?.id === targetId) {
+        deepLinkNote.value = updated
+      }
+    }
     await queryClient.invalidateQueries({ queryKey: ['notes'] })
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
+  } finally {
+    isMutatingNote.value = false
   }
 }
 
 async function handleArchiveToggle() {
-  if (!activeNote.value) return
+  if (!activeNote.value || isMutatingNote.value) return
+  await flushPendingAutosave()
+  const target = activeNote.value
+  isMutatingNote.value = true
+  errorMsg.value = ''
   try {
-    if (activeNote.value.isArchived) {
-      await restoreNote(activeNote.value.id)
+    if (target.isArchived) {
+      await restoreNote(target.id)
     } else {
-      await archiveNote(activeNote.value.id)
+      await archiveNote(target.id)
     }
+    clearNoteIdQuery()
     activeNoteId.value = null
+    deepLinkNote.value = null
+    mobileShowEditor.value = false
     await queryClient.invalidateQueries({ queryKey: ['notes'] })
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
+  } finally {
+    isMutatingNote.value = false
   }
 }
 
 async function handleDeleteNote() {
-  if (!activeNote.value) return
-  if (!confirm(t('notes.deleteConfirm'))) return
+  if (!activeNote.value || isMutatingNote.value) return
+  const confirmed = await confirm({
+    title: t('common.delete'),
+    description: t('notes.deleteConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+
+  clearAutosaveTimer()
+  hasPendingAutosave = false
+  const targetId = activeNote.value.id
+  isMutatingNote.value = true
+  errorMsg.value = ''
   try {
-    await deleteNote(activeNote.value.id)
+    await deleteNote(targetId)
+    clearNoteIdQuery()
     activeNoteId.value = null
+    deepLinkNote.value = null
+    mobileShowEditor.value = false
     await queryClient.invalidateQueries({ queryKey: ['notes'] })
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('common.error'))
+  } finally {
+    isMutatingNote.value = false
   }
 }
 
@@ -226,12 +364,15 @@ async function handleInsertImage(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!file || !activeNoteId.value) return
+  const targetNoteId = activeNoteId.value
   isUploadingImg.value = true
   errorMsg.value = ''
   try {
     const { url } = await uploadImage(file)
-    draftContent.value = `${draftContent.value}\n\n![${file.name}](${url})\n`
+    if (activeNoteId.value !== targetNoteId) return
+    const resolved = resolveImageUrl(url)
+    draftContent.value = `${draftContent.value}\n\n![${file.name}](${resolved})\n`
     scheduleAutosave()
   } catch (err) {
     errorMsg.value = getApiErrorMessage(err, t('tasks.form.uploadFailed'))
@@ -243,8 +384,11 @@ async function handleInsertImage(event: Event) {
 
 <template>
   <div class="h-full flex flex-col lg:flex-row gap-4 min-h-0 select-none">
-    <!-- Left Pane: Notes List -->
-    <div class="w-full lg:w-72 xl:w-80 flex flex-col border border-border/50 rounded-xl bg-card/50 overflow-hidden shrink-0 max-h-64 lg:max-h-none">
+    <!-- Left Pane: Notes List (on mobile, hidden when editor is active) -->
+    <div
+      class="w-full lg:w-72 xl:w-80 flex-col border border-border/50 rounded-xl bg-card/50 overflow-hidden shrink-0 flex-1 lg:flex-none"
+      :class="mobileShowEditor && activeNote ? 'hidden lg:flex' : 'flex'"
+    >
       <div class="p-3 border-b border-border/40 space-y-2">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
@@ -261,6 +405,7 @@ async function handleInsertImage(event: Event) {
             class="h-8.5 w-8.5 shrink-0 rounded-lg"
             :disabled="isCreating"
             :title="t('notes.newNote')"
+            :aria-label="t('notes.newNote')"
             @click="handleCreateNote"
           >
             <Loader2 v-if="isCreating" class="h-4 w-4 animate-spin" />
@@ -273,7 +418,7 @@ async function handleInsertImage(event: Event) {
             type="button"
             class="flex-1 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
             :class="!showArchived ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:bg-muted'"
-            @click="showArchived = false"
+            @click="switchTab(false)"
           >
             {{ t('notes.activeTab') }}
           </button>
@@ -281,7 +426,7 @@ async function handleInsertImage(event: Event) {
             type="button"
             class="flex-1 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
             :class="showArchived ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:bg-muted'"
-            @click="showArchived = true"
+            @click="switchTab(true)"
           >
             {{ t('notes.archivedTab') }}
           </button>
@@ -292,6 +437,10 @@ async function handleInsertImage(event: Event) {
         <div v-if="isLoading" class="p-6 flex items-center justify-center text-xs text-muted-foreground gap-2">
           <Loader2 class="h-4 w-4 animate-spin text-primary" />
           <span>{{ t('common.loading') }}</span>
+        </div>
+
+        <div v-else-if="isError" class="p-6 text-center text-xs text-destructive">
+          {{ t('common.error') }}
         </div>
 
         <div v-else-if="notes.length === 0" class="p-6 text-center text-xs text-muted-foreground space-y-2">
@@ -328,23 +477,44 @@ async function handleInsertImage(event: Event) {
     </div>
 
     <!-- Right Pane: Markdown Editor -->
-    <div class="flex-1 min-w-0 flex flex-col border border-border/50 rounded-xl bg-card/40 overflow-hidden">
+    <div
+      class="flex-1 min-w-0 flex-col border border-border/50 rounded-xl bg-card/40 overflow-hidden"
+      :class="mobileShowEditor && activeNote ? 'flex' : 'hidden lg:flex'"
+    >
       <div
         v-if="!activeNote"
         class="flex-1 flex flex-col items-center justify-center p-8 text-center text-muted-foreground gap-3"
       >
         <FileText class="h-10 w-10 opacity-30" />
         <p class="text-sm font-medium text-foreground">{{ t('notes.selectOrCreate') }}</p>
-        <Button type="button" size="sm" class="h-8.5 text-xs gap-1.5" @click="handleCreateNote">
-          <Plus class="h-3.5 w-3.5" />
+        <Button
+          type="button"
+          size="sm"
+          class="h-8.5 text-xs gap-1.5"
+          :disabled="isCreating"
+          @click="handleCreateNote"
+        >
+          <Loader2 v-if="isCreating" class="h-3.5 w-3.5 animate-spin" />
+          <Plus v-else class="h-3.5 w-3.5" />
           <span>{{ t('notes.newNote') }}</span>
         </Button>
       </div>
 
       <template v-else>
         <!-- Editor Toolbar -->
-        <div class="px-4 py-2.5 border-b border-border/40 flex flex-wrap items-center justify-between gap-2 bg-muted/20">
+        <div class="px-3 sm:px-4 py-2.5 border-b border-border/40 flex flex-wrap items-center justify-between gap-2 bg-muted/20">
           <div class="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="h-7.5 w-7.5 lg:hidden shrink-0"
+              :aria-label="t('tasks.detail.back')"
+              @click="mobileShowEditor = false"
+            >
+              <ArrowLeft class="h-4 w-4" />
+            </Button>
+
             <div class="flex items-center p-0.5 rounded-lg border border-border/60 bg-background">
               <button
                 type="button"
@@ -371,6 +541,8 @@ async function handleInsertImage(event: Event) {
               variant="outline"
               size="sm"
               class="h-7.5 text-xs gap-1"
+              :title="t('notes.insertImage')"
+              :aria-label="t('notes.insertImage')"
               :disabled="isUploadingImg"
               @click="imageInputRef?.click()"
             >
@@ -404,6 +576,8 @@ async function handleInsertImage(event: Event) {
               class="h-7.5 w-7.5"
               :class="activeNote.isPinned ? 'text-amber-500' : 'text-muted-foreground'"
               :title="t('notes.pin')"
+              :aria-label="t('notes.pin')"
+              :disabled="isMutatingNote"
               @click="handleTogglePin"
             >
               <Pin class="h-3.5 w-3.5" />
@@ -415,6 +589,8 @@ async function handleInsertImage(event: Event) {
               size="icon"
               class="h-7.5 w-7.5 text-muted-foreground"
               :title="activeNote.isArchived ? t('notes.restore') : t('tasks.detail.archive')"
+              :aria-label="activeNote.isArchived ? t('notes.restore') : t('tasks.detail.archive')"
+              :disabled="isMutatingNote"
               @click="handleArchiveToggle"
             >
               <ArchiveRestore v-if="activeNote.isArchived" class="h-3.5 w-3.5" />
@@ -427,6 +603,8 @@ async function handleInsertImage(event: Event) {
               size="icon"
               class="h-7.5 w-7.5 text-muted-foreground hover:text-destructive"
               :title="t('common.delete')"
+              :aria-label="t('common.delete')"
+              :disabled="isMutatingNote"
               @click="handleDeleteNote"
             >
               <Trash2 class="h-3.5 w-3.5" />
@@ -465,8 +643,8 @@ async function handleInsertImage(event: Event) {
 
           <div
             v-else
-            class="min-h-[300px] rounded-lg border border-border/40 bg-background/60 p-4 text-sm leading-relaxed select-text space-y-2.5 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:rounded-md [&_pre]:overflow-x-auto [&_a]:text-primary [&_a]:underline [&_img]:max-w-full [&_img]:rounded-lg"
-            v-html="renderMarkdown(draftContent)"
+            class="min-h-[300px] rounded-lg border border-border/40 bg-background/60 p-4 text-sm leading-relaxed select-text space-y-2.5 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:text-lg [&_h2]:font-bold [&_h3]:text-base [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:rounded-md [&_pre]:overflow-x-auto [&_pre]:font-mono [&_code]:font-mono [&_a]:text-primary [&_a]:underline [&_img]:max-w-full [&_img]:rounded-lg"
+            v-html="renderedMarkdown"
           />
 
           <TaskAttachmentsSection :note-id="activeNote.id" />

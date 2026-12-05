@@ -11,9 +11,18 @@ import { queryClient } from '@/app/providers/query-client'
 
 const STORAGE_KEY = 'kivo_current_workspace_id'
 
+function readStoredWorkspaceId(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return localStorage.getItem(STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
 export const useWorkspaceStore = defineStore('workspace', () => {
   const workspaces = ref<Workspace[]>([])
-  const currentWorkspaceId = ref<string>(localStorage.getItem(STORAGE_KEY) || '')
+  const currentWorkspaceId = ref<string>(readStoredWorkspaceId())
   const isLoading = ref(false)
   const isInitialized = ref(false)
 
@@ -29,16 +38,21 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const list = await getWorkspaces()
       workspaces.value = list
 
-      if (list.length > 0) {
+      if (list.length > 0 && list[0]) {
         const previousId = currentWorkspaceId.value
         const stillExists = list.some((w) => w.id === previousId)
         if (!previousId || !stillExists) {
           switchWorkspace(list[0].id, Boolean(previousId) || isInitialized.value)
         }
+      } else {
+        currentWorkspaceId.value = ''
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(STORAGE_KEY)
+        }
       }
       isInitialized.value = true
-    } catch (err) {
-      console.error('Không thể tải danh sách workspace:', err)
+    } catch {
+      // keep previous workspace state
     } finally {
       isLoading.value = false
     }
@@ -47,10 +61,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function switchWorkspace(workspaceId: string, invalidate = true) {
     if (currentWorkspaceId.value === workspaceId && isInitialized.value) return
 
-    currentWorkspaceId.value = workspaceId
-    localStorage.setItem(STORAGE_KEY, workspaceId)
+    const previousWorkspaceId = currentWorkspaceId.value
+    if (previousWorkspaceId) {
+      void queryClient.cancelQueries({
+        predicate: (q) => q.queryKey.includes(previousWorkspaceId),
+      })
+    }
 
-    void queryClient.cancelQueries()
+    currentWorkspaceId.value = workspaceId
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, workspaceId)
+    }
+
     if (invalidate) {
       void queryClient.invalidateQueries()
     }
@@ -82,8 +104,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function deleteWorkspace(id: string): Promise<void> {
     await apiDeleteWorkspace(id)
     const remaining = workspaces.value.filter((w) => w.id !== id)
-    if (currentWorkspaceId.value === id && remaining.length > 0) {
-      switchWorkspace(remaining[0].id)
+    if (currentWorkspaceId.value === id) {
+      if (remaining.length > 0 && remaining[0]) {
+        switchWorkspace(remaining[0].id)
+      } else {
+        currentWorkspaceId.value = ''
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem(STORAGE_KEY)
+        }
+      }
     }
     await fetchWorkspaces()
   }

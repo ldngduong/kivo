@@ -1,6 +1,8 @@
 const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   // Authorization headers and bearer tokens.
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]'],
+  // Standalone provider & Kivo API key prefixes (OpenAI, Anthropic, Resend, Firecrawl, Kivo PAT).
+  [/\b(?:sk-ant-|sk-|re_|fc-|kivo_)[A-Za-z0-9._~+/-]{10,}/g, '[redacted-key]'],
   // Telegram bot tokens.
   [/\bbot\d{5,}:[A-Za-z0-9_-]{20,}/g, 'bot[redacted]'],
   // Provider API keys (Resend, Telegram) and generic secret-ish assignments.

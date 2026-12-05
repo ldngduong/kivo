@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Bell,
   CalendarDays,
-  CheckCircle2,
   Circle,
   Clock,
   Loader2,
@@ -15,6 +14,7 @@ import {
   Repeat,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
   completeAgendaTask,
   getAgenda,
@@ -29,8 +29,9 @@ const queryClient = useQueryClient()
 
 const selectedWorkspaceId = ref<string>('all')
 const busyIds = ref<Set<string>>(new Set())
+const actionError = ref('')
 
-const { data: agenda, isLoading, isFetching, refetch } = useQuery({
+const { data: agenda, isLoading, isFetching, isError, refetch } = useQuery({
   queryKey: computed(() => ['agenda', selectedWorkspaceId.value]),
   queryFn: () => getAgenda(selectedWorkspaceId.value === 'all' ? undefined : selectedWorkspaceId.value),
 })
@@ -48,6 +49,14 @@ const priorityClasses: Record<string, string> = {
   LOW: 'bg-slate-500/15 text-slate-600 dark:text-slate-400',
 }
 
+function priorityLabel(priority: string): string {
+  const key = priority.toLowerCase()
+  if (['urgent', 'high', 'medium', 'low'].includes(key)) {
+    return t(`tasks.priority.${key}`)
+  }
+  return priority
+}
+
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString(locale.value === 'vi' ? 'vi-VN' : 'en-US', {
     month: 'short',
@@ -55,6 +64,13 @@ function formatDateTime(iso: string) {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+function markBusy(id: string, busy: boolean) {
+  const next = new Set(busyIds.value)
+  if (busy) next.add(id)
+  else next.delete(id)
+  busyIds.value = next
 }
 
 function openTask(task: AgendaTaskDto) {
@@ -68,24 +84,37 @@ function openReminder(rem: AgendaReminderDto) {
 }
 
 async function handleCompleteTask(task: AgendaTaskDto) {
-  busyIds.value.add(task.id)
+  if (busyIds.value.has(task.id)) return
+  markBusy(task.id, true)
+  actionError.value = ''
   try {
     await completeAgendaTask(task.workspaceId, task.id)
-    await queryClient.invalidateQueries({ queryKey: ['agenda'] })
-    await queryClient.invalidateQueries({ queryKey: ['tasks'] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['agenda'] }),
+      queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+      queryClient.invalidateQueries({ queryKey: ['reminders'] }),
+    ])
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   } finally {
-    busyIds.value.delete(task.id)
+    markBusy(task.id, false)
   }
 }
 
 async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_morning') {
-  busyIds.value.add(rem.id)
+  if (busyIds.value.has(rem.id)) return
+  markBusy(rem.id, true)
+  actionError.value = ''
   try {
     await snoozeAgendaReminder(rem.workspaceId, rem.id, preset)
-    await queryClient.invalidateQueries({ queryKey: ['agenda'] })
-    await queryClient.invalidateQueries({ queryKey: ['reminders'] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['agenda'] }),
+      queryClient.invalidateQueries({ queryKey: ['reminders'] }),
+    ])
+  } catch (err) {
+    actionError.value = getApiErrorMessage(err, t('common.error'))
   } finally {
-    busyIds.value.delete(rem.id)
+    markBusy(rem.id, false)
   }
 }
 </script>
@@ -113,6 +142,13 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
         <span>{{ t('agenda.refresh') }}</span>
       </Button>
     </div>
+
+    <p
+      v-if="actionError || isError"
+      class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+    >
+      {{ actionError || t('common.error') }}
+    </p>
 
     <!-- Cross-workspace filter pills -->
     <div v-if="workspaces.length > 1" class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
@@ -166,6 +202,7 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
+                :aria-label="t('tasks.detail.completed')"
                 class="text-muted-foreground hover:text-emerald-500 shrink-0 cursor-pointer"
                 :disabled="busyIds.has(task.id)"
                 @click.stop="handleCompleteTask(task)"
@@ -175,15 +212,15 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
               </button>
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-semibold text-foreground truncate">{{ task.title }}</p>
-                <div class="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
-                  <span class="rounded bg-muted px-1.5 py-0.25 text-[10px]">{{ task.workspaceName }}</span>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
+                  <span class="rounded bg-muted px-1.5 py-0.25 text-[10px] truncate max-w-[140px]">{{ task.workspaceName }}</span>
                   <span class="text-rose-600 dark:text-rose-400 font-medium">{{ formatDateTime(task.dueAt) }}</span>
                   <Repeat v-if="task.recurrenceRule" class="h-3 w-3 text-primary" />
                 </div>
               </div>
             </div>
             <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0" :class="priorityClasses[task.priority]">
-              {{ task.priority }}
+              {{ priorityLabel(task.priority) }}
             </span>
           </div>
         </div>
@@ -208,6 +245,7 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
+                :aria-label="t('tasks.detail.completed')"
                 class="text-muted-foreground hover:text-emerald-500 shrink-0 cursor-pointer"
                 :disabled="busyIds.has(task.id)"
                 @click.stop="handleCompleteTask(task)"
@@ -217,15 +255,15 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
               </button>
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-semibold text-foreground truncate">{{ task.title }}</p>
-                <div class="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
-                  <span class="rounded bg-muted px-1.5 py-0.25 text-[10px]">{{ task.workspaceName }}</span>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
+                  <span class="rounded bg-muted px-1.5 py-0.25 text-[10px] truncate max-w-[140px]">{{ task.workspaceName }}</span>
                   <span>{{ formatDateTime(task.dueAt) }}</span>
                   <span v-if="task.checklistTotal > 0">{{ task.checklistDone }}/{{ task.checklistTotal }}</span>
                 </div>
               </div>
             </div>
             <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0" :class="priorityClasses[task.priority]">
-              {{ task.priority }}
+              {{ priorityLabel(task.priority) }}
             </span>
           </div>
         </div>
@@ -250,23 +288,24 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
+                :aria-label="t('tasks.detail.completed')"
                 class="text-muted-foreground hover:text-emerald-500 shrink-0 cursor-pointer"
                 :disabled="busyIds.has(task.id)"
                 @click.stop="handleCompleteTask(task)"
               >
-                <CheckCircle2 v-if="busyIds.has(task.id)" class="h-4 w-4 text-emerald-500" />
+                <Loader2 v-if="busyIds.has(task.id)" class="h-4 w-4 animate-spin" />
                 <Circle v-else class="h-4 w-4" />
               </button>
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-medium text-foreground truncate">{{ task.title }}</p>
-                <div class="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
-                  <span class="rounded bg-muted px-1.5 py-0.25 text-[10px]">{{ task.workspaceName }}</span>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
+                  <span class="rounded bg-muted px-1.5 py-0.25 text-[10px] truncate max-w-[140px]">{{ task.workspaceName }}</span>
                   <span>{{ formatDateTime(task.dueAt) }}</span>
                 </div>
               </div>
             </div>
             <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0" :class="priorityClasses[task.priority]">
-              {{ task.priority }}
+              {{ priorityLabel(task.priority) }}
             </span>
           </div>
         </div>
@@ -290,8 +329,8 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
           >
             <div class="min-w-0 flex-1">
               <p class="text-xs font-medium text-foreground truncate">{{ rem.title }}</p>
-              <div class="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
-                <span class="rounded bg-muted px-1.5 py-0.25 text-[10px]">{{ rem.workspaceName }}</span>
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-muted-foreground">
+                <span class="rounded bg-muted px-1.5 py-0.25 text-[10px] truncate max-w-[140px]">{{ rem.workspaceName }}</span>
                 <span>{{ formatDateTime(rem.scheduledAt) }}</span>
                 <Repeat v-if="rem.recurrenceRule" class="h-3 w-3 text-primary" />
               </div>

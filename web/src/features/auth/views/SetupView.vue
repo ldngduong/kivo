@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onUnmounted } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useForm } from 'vee-validate'
@@ -14,7 +14,7 @@ import TimezoneCombobox from '@/components/common/TimezoneCombobox.vue'
 
 import { useAuthStore } from '@/stores/auth.store'
 import { setupApi } from '../api/auth.api'
-import { setupSchema } from '../schemas/setup.schema'
+import { createSetupSchema } from '../schemas/setup.schema'
 import { ApiError } from '@/lib/api/api-error'
 
 const router = useRouter()
@@ -33,9 +33,10 @@ onUnmounted(() => {
 
 // Tự động nhận diện múi giờ của máy người dùng
 const detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Bangkok'
+const validationSchema = computed(() => toTypedSchema(createSetupSchema(t)))
 
 const { handleSubmit, defineField, errors, isSubmitting } = useForm({
-  validationSchema: toTypedSchema(setupSchema),
+  validationSchema,
   initialValues: {
     displayName: '',
     email: '',
@@ -74,6 +75,7 @@ const onSubmit = handleSubmit(async (values) => {
   } catch (error) {
     if (error instanceof ApiError) {
       if (error.code === 'INSTALL_COMPLETED') {
+        authStore.setInstalled(true)
         serverError.value = t('auth.installCompleted')
         redirectTimer = setTimeout(() => {
           void router.replace('/login')

@@ -84,7 +84,7 @@ const DEFAULTS = {
   TRUST_PROXY: 0,
   TELEGRAM_API_BASE_URL: 'https://api.telegram.org',
   RESEND_API_BASE_URL: 'https://api.resend.com',
-  MAIL_FROM: 'MyWorkspace <onboarding@resend.dev>',
+  MAIL_FROM: 'Kivo Workspace <onboarding@resend.dev>',
   SESSION_ABSOLUTE_TTL_HOURS: 24,
   SESSION_IDLE_TTL_HOURS: 2,
   REFRESH_TOKEN_TTL_DAYS: 30,

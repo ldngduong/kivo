@@ -39,7 +39,7 @@ Definition of done for a backend change:
 
 - Generate types from `/api/v1/openapi.json` into
   `src/lib/api/generated/schema.d.ts`.
-- Follow the feature layout and rules in `MyWorkspace_REQUIREMENTS.md`;
+- Follow the existing feature-based layout under `web/src/features/`;
   `docs/api-contract.md` has the endpoint reference and integration notes.
 - Use the Vite `/api` proxy in development so cookies stay same-origin.
 

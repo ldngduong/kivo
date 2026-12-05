@@ -162,6 +162,7 @@ defineExpose({ clearLocalCover })
                 type="button"
                 class="mt-1 shrink-0 text-muted-foreground hover:text-emerald-500 transition-colors cursor-pointer"
                 :title="task.isCompleted ? t('tasks.detail.incompleted') : t('tasks.detail.completed')"
+                :aria-label="task.isCompleted ? t('tasks.detail.incompleted') : t('tasks.detail.completed')"
                 @click="emit('toggleComplete')"
               >
                 <CheckCircle2 v-if="task.isCompleted" class="h-5 w-5 text-emerald-500" />
@@ -265,28 +266,28 @@ defineExpose({ clearLocalCover })
               </div>
             </div>
 
-            <div class="flex items-center justify-between pt-1.5 border-t border-border/30 md:border-t-0 md:pt-0">
-              <span class="text-muted-foreground text-[11px] md:text-xs font-normal">
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/30 md:border-t-0 md:pt-0">
+              <span class="text-muted-foreground text-[11px] md:text-xs font-normal shrink-0">
                 {{ t('tasks.detail.dueDate') }}
               </span>
               <span
                 v-if="task.dueAt"
-                class="font-medium text-foreground inline-flex items-center gap-1.5 text-xs"
+                class="font-medium text-foreground inline-flex flex-wrap items-center gap-1.5 text-xs"
                 :class="isOverdue ? 'text-destructive font-semibold' : ''"
               >
-                <CalendarIcon class="h-3.5 w-3.5 text-muted-foreground" />
+                <CalendarIcon class="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 {{ formattedDueDate }}
                 <span v-if="isOverdue" class="text-xs text-destructive ml-0.5">({{ t('tasks.detail.overdue') }})</span>
               </span>
               <span v-else class="text-muted-foreground italic font-normal text-xs">--</span>
             </div>
 
-            <div v-if="task.recurrenceRule" class="flex items-center justify-between pt-1.5 border-t border-border/30">
-              <span class="text-muted-foreground text-[11px] md:text-xs font-normal">
+            <div v-if="task.recurrenceRule" class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/30">
+              <span class="text-muted-foreground text-[11px] md:text-xs font-normal shrink-0">
                 {{ t('tasks.form.recurrenceLabel') }}
               </span>
-              <span class="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
-                <Repeat class="h-3 w-3" />
+              <span class="inline-flex items-center gap-1 text-[11px] font-medium text-primary break-all">
+                <Repeat class="h-3 w-3 shrink-0" />
                 <span>{{ task.recurrenceRule }}</span>
               </span>
             </div>
@@ -317,7 +318,7 @@ defineExpose({ clearLocalCover })
           </div>
 
           <!-- Thao tác: Sticky ở đáy -->
-          <div class="order-6 md:order-4 pt-3 border-t border-border/40 grid grid-cols-2 sm:grid-cols-4 gap-2 sticky bottom-0 bg-background/95 backdrop-blur-md z-10 shrink-0">
+          <div class="order-6 md:order-4 pt-3 pb-4 -mb-6 -mx-5 px-5 sm:-mx-6 sm:px-6 md:mx-0 md:px-0 md:pb-0 md:mb-0 border-t border-border/40 grid grid-cols-2 gap-2 sticky bottom-0 bg-background z-10 shrink-0">
             <Button
               type="button"
               variant="default"

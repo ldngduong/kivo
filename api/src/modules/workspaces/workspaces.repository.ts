@@ -134,6 +134,10 @@ export class WorkspacesRepository {
         if (total <= 1) {
           return 'last_workspace';
         }
+        await tx.personalAccessToken.updateMany({
+          where: { userId: ownerId, defaultWorkspaceId: id },
+          data: { defaultWorkspaceId: null },
+        });
         await tx.workspace.delete({ where: { id } });
         return 'deleted';
       },

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import ProviderCardShell from './ProviderCardShell.vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
   clearFirecrawlSettings,
@@ -25,6 +26,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const isSaving = ref(false)
 const isTesting = ref(false)
@@ -50,7 +52,7 @@ async function handleSave() {
     isSaving.value = true
     const updated = await updateFirecrawlSettings({
       apiKey: apiKey.value.trim() || undefined,
-      apiUrl: apiUrl.value.trim() || undefined,
+      apiUrl: apiUrl.value.trim(),
     })
     apiKey.value = ''
     emit('updated', updated)
@@ -63,7 +65,13 @@ async function handleSave() {
 }
 
 async function handleClear() {
-  if (!confirm(t('settings.firecrawl.confirmRestore'))) return
+  const confirmed = await confirm({
+    title: t('settings.firecrawl.title'),
+    description: t('settings.firecrawl.confirmRestore'),
+    confirmLabel: t('common.confirm'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   try {
     isClearing.value = true
     const updated = await clearFirecrawlSettings()
@@ -130,7 +138,7 @@ async function handleTest() {
         <Input
           id="firecrawl-api-url"
           v-model="apiUrl"
-          placeholder="https://api.firecrawl.dev"
+          :placeholder="t('settings.firecrawl.apiUrlPlaceholder')"
           class="h-9 text-xs rounded-lg bg-background"
         />
         <p class="text-[11px] text-muted-foreground">
@@ -146,11 +154,11 @@ async function handleTest() {
           {{ t('settings.firecrawl.testDesc') }}
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 w-full sm:w-auto">
         <Input
           v-model="testUrl"
-          placeholder="https://example.com"
-          class="h-8 text-xs rounded-lg bg-background w-48 hidden sm:block"
+          :placeholder="t('settings.firecrawl.testUrlPlaceholder')"
+          class="h-8 text-xs rounded-lg bg-background flex-1 sm:flex-none sm:w-48"
         />
         <Button
           type="button"

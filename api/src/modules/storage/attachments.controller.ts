@@ -140,19 +140,28 @@ export class AttachmentsController {
     @Res() res: Response,
   ): Promise<void> {
     const { row, stream, contentLength } =
-      await this.attachmentsService.getForDownload(
-        user.workspaceId,
-        user.id,
-        id,
-      );
+      await this.attachmentsService.getForDownload(user.id, id);
 
-    const safeName = row.filename.replace(/["\\\r\n]/g, '_');
+    // RFC 5987 encoding prevents ERR_INVALID_CHAR (HTTP 500) on non-ASCII filenames (e.g. Vietnamese).
+    const asciiFallback =
+      row.filename
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7E]/g, '_')
+        .replace(/["\\\r\n;]/g, '_')
+        .trim() || 'attachment';
+    const utf8Encoded = encodeURIComponent(
+      row.filename.replace(/[\r\n]/g, '_'),
+    ).replace(
+      /['()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
     const isInlineImage = INLINE_IMAGE_MIMES.has(row.mimeType);
 
     res.setHeader('Content-Type', row.mimeType);
     res.setHeader(
       'Content-Disposition',
-      `${isInlineImage ? 'inline' : 'attachment'}; filename="${safeName}"`,
+      `${isInlineImage ? 'inline' : 'attachment'}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`,
     );
     if (contentLength) {
       res.setHeader('Content-Length', contentLength);

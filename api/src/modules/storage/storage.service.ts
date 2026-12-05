@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   S3Client,
@@ -137,7 +137,8 @@ export class StorageService implements OnModuleDestroy {
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 64) || 'image';
     const ext = extByMime[file.mimetype] || '.bin';
-    const key = `uploads/${userId}/${Date.now()}-${baseName}${ext}`;
+    const suffix = randomBytes(4).toString('hex');
+    const key = `uploads/${userId}/${Date.now()}-${suffix}-${baseName}${ext}`;
 
     await client.send(
       new PutObjectCommand({

@@ -71,6 +71,29 @@ export function normalizeRecurrenceRule(raw: string): string {
     ]);
   }
 
+  if (
+    parsed.bysecond !== undefined ||
+    parsed.byminute !== undefined ||
+    parsed.byhour !== undefined
+  ) {
+    throw badRequest(
+      'recurrenceRule cannot specify sub-daily BYHOUR, BYMINUTE, or BYSECOND',
+      [{ field: 'recurrenceRule', message: 'sub-daily parts are not allowed' }],
+    );
+  }
+
+  if (parsed.count !== undefined || parsed.until !== undefined) {
+    throw badRequest(
+      'recurrenceRule cannot include COUNT or UNTIL; use recurrenceEndAt instead',
+      [
+        {
+          field: 'recurrenceRule',
+          message: 'use recurrenceEndAt to bound recurrence',
+        },
+      ],
+    );
+  }
+
   // Canonicalize without DTSTART so it remains a pure recurrence pattern.
   const { dtstart: _ignored, ...rest } = parsed;
   void _ignored;

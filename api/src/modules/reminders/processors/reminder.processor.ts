@@ -269,6 +269,14 @@ export class ReminderProcessor extends WorkerHost {
         reminder.id,
         failed[0]?.lastError ?? 'Delivery failed',
       );
+      // Do not permanently terminate a recurring series on one transient delivery failure.
+      await this.scheduleNextRecurrenceIfNeeded(reminder);
+      void this.realtimeEvents?.publish(reminder.workspace.ownerId, {
+        workspaceId: reminder.workspaceId,
+        entity: 'reminder',
+        id: reminder.id,
+        action: 'updated',
+      });
       return 'failed';
     }
 

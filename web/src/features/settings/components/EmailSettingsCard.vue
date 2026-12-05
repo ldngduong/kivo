@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import ProviderCardShell from './ProviderCardShell.vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
   clearProviderSettings,
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const isSaving = ref(false)
 const isTesting = ref(false)
@@ -81,7 +83,13 @@ async function handleTest() {
 }
 
 async function handleClear() {
-  if (!confirm(t('settings.email.confirmRestore'))) return
+  const confirmed = await confirm({
+    title: t('settings.email.title'),
+    description: t('settings.email.confirmRestore'),
+    confirmLabel: t('common.confirm'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   try {
     isClearing.value = true
     const updated = await clearProviderSettings('email')

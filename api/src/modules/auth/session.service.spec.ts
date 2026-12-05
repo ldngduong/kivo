@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppConfigService } from '../../config/configuration.js';
 import type { RedisService } from '../../infrastructure/redis/redis.service.js';
 import { SessionService } from './session.service.js';
+import { REVOKED_FAMILY_PREFIX } from './refresh-token.service.js';
 
 /** In-memory stand-in for the Redis client, with TTL semantics. */
 class FakeRedis {
@@ -44,6 +45,7 @@ class FakeRedis {
 const config = {
   sessionIdleTtlMs: 60_000,
   sessionAbsoluteTtlMs: 5 * 60_000,
+  refreshTokenTtlMs: 10 * 60_000,
 } as unknown as AppConfigService;
 
 const build = (): { sessions: SessionService; redis: FakeRedis } => {
@@ -140,5 +142,17 @@ describe('SessionService', () => {
 
     expect(await sessions.validate(token)).toBeNull();
     expect(redis.raw(`myworkspace:session:${session.id}`)).toBeUndefined();
+  });
+
+  it('marks the refresh family as revoked when revoking a user session', async () => {
+    const { sessions, redis } = build();
+    const { token, session } = await sessions.create('user-1', {
+      familyId: 'fam-123',
+    });
+
+    const revoked = await sessions.revokeUserSession('user-1', session.id);
+    expect(revoked).toBe(true);
+    expect(await sessions.validate(token)).toBeNull();
+    expect(redis.raw(`${REVOKED_FAMILY_PREFIX}fam-123`)).toBe('1');
   });
 });

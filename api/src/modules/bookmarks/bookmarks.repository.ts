@@ -49,6 +49,7 @@ export interface UpdateBookmarkInput {
   isRead?: boolean;
   isFavorite?: boolean;
   aiSummary?: string | null;
+  clearSnapshot?: boolean;
   tags?: string[];
 }
 
@@ -195,6 +196,9 @@ export class BookmarksRepository {
 
       if (Object.keys(data).length > 0) {
         await tx.bookmark.update({ where: { id }, data });
+      }
+      if (input.clearSnapshot) {
+        await tx.bookmarkSnapshot.deleteMany({ where: { bookmarkId: id } });
       }
       if (input.tags !== undefined) {
         await this.replaceTags(tx, id, workspaceId, input.tags);

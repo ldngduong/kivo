@@ -237,11 +237,33 @@ describe('Kivo Roadmap Upgrades (Phase 1–3)', () => {
       expect.arrayContaining(['clipper', 'reading']),
     );
 
-    // PAT cannot access account token management (403)
+    // Cross-origin stateless PAT capture (bookmarklet / browser extension) succeeds with CORS header
+    const crossOriginCapture = await request(app.getHttpServer())
+      .post('/api/v1/capture/bookmark')
+      .set('Origin', 'https://news.ycombinator.com')
+      .set('Authorization', `Bearer ${rawToken}`)
+      .send({
+        url: 'https://example.com/clip-cross-origin',
+        title: 'Cross Origin Clip',
+      });
+    expect(crossOriginCapture.status).toBe(200);
+    expect(crossOriginCapture.headers['access-control-allow-origin']).toBe(
+      'https://news.ycombinator.com',
+    );
+    expect(
+      crossOriginCapture.headers['access-control-allow-credentials'],
+    ).toBeUndefined();
+
+    // PAT cannot access account token management or exports (even with uppercase path)
     const forbiddenTokens = await request(app.getHttpServer())
-      .get('/api/v1/auth/tokens')
+      .get('/api/v1/Auth/Tokens')
       .set('Authorization', `Bearer ${rawToken}`);
     expect(forbiddenTokens.status).toBe(403);
+
+    const forbiddenExport = await request(app.getHttpServer())
+      .get('/api/v1/export')
+      .set('Authorization', `Bearer ${rawToken}`);
+    expect(forbiddenExport.status).toBe(403);
 
     // PAT without write scope cannot create tasks (403)
     const forbiddenWrite = await request(app.getHttpServer())

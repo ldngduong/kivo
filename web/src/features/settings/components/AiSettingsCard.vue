@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Loader2, RefreshCw, Sparkles, Trash2 } from 'lucide-vue-next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -13,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { http } from '@/lib/api/http-client'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
@@ -33,6 +35,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const enabled = ref(false)
 const provider = ref<'openai' | 'anthropic' | 'ollama' | 'openai-compatible'>('openai')
@@ -63,6 +66,7 @@ watch(
 )
 
 async function handleSave() {
+  if (isSaving.value) return
   isSaving.value = true
   try {
     const updated = await updateAiSettings({
@@ -83,7 +87,14 @@ async function handleSave() {
 }
 
 async function handleClear() {
-  if (!confirm(t('settings.ai.clearConfirm'))) return
+  if (isClearing.value) return
+  const confirmed = await confirm({
+    title: t('settings.ai.title'),
+    description: t('settings.ai.clearConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   isClearing.value = true
   try {
     const updated = await clearAiSettings()
@@ -101,9 +112,14 @@ async function handleClear() {
 }
 
 async function handleReindex() {
+  if (isReindexing.value) return
   isReindexing.value = true
   try {
-    const { data } = await http.post<{ indexed: number; skippedUnchanged: number }>('/ai/reindex')
+    const { data } = await http.post<{ indexed: number; skippedUnchanged: number }>(
+      '/ai/reindex',
+      undefined,
+      { timeout: 120_000 },
+    )
     emit(
       'success',
       t('settings.ai.reindexSuccess', {
@@ -122,7 +138,7 @@ async function handleReindex() {
 <template>
   <Card class="border-border/50">
     <CardHeader class="pb-3">
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2">
           <Sparkles class="h-4 w-4 text-primary" />
           <CardTitle class="text-sm font-semibold">{{ t('settings.ai.title') }}</CardTitle>
@@ -132,10 +148,18 @@ async function handleReindex() {
           :class="
             aiSettings?.enabled
               ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-              : 'bg-muted text-muted-foreground'
+              : aiSettings?.configured
+                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                : 'bg-muted text-muted-foreground'
           "
         >
-          {{ aiSettings?.enabled ? t('settings.status.connected') : t('settings.status.notConfigured') }}
+          {{
+            aiSettings?.enabled
+              ? t('settings.status.connected')
+              : aiSettings?.configured
+                ? t('settings.ai.paused')
+                : t('settings.status.notConfigured')
+          }}
         </span>
       </div>
       <CardDescription class="text-xs">
@@ -143,30 +167,37 @@ async function handleReindex() {
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-3">
-      <label class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
-        <input v-model="enabled" type="checkbox" class="rounded border-border" />
-        <span>{{ t('settings.ai.enableLabel') }}</span>
-      </label>
+      <div class="inline-flex items-center gap-2">
+        <Checkbox
+          id="ai-enabled-checkbox"
+          :model-value="enabled"
+          @update:model-value="(val) => (enabled = Boolean(val))"
+        />
+        <Label for="ai-enabled-checkbox" class="text-xs font-medium cursor-pointer">
+          {{ t('settings.ai.enableLabel') }}
+        </Label>
+      </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div class="space-y-1">
-          <Label class="text-xs">{{ t('settings.ai.providerLabel') }}</Label>
+          <Label for="ai-provider-select" class="text-xs">{{ t('settings.ai.providerLabel') }}</Label>
           <Select v-model="provider">
-            <SelectTrigger class="h-8.5 text-xs">
+            <SelectTrigger id="ai-provider-select" class="h-8.5 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="openai">OpenAI</SelectItem>
               <SelectItem value="anthropic">Anthropic (Claude)</SelectItem>
-              <SelectItem value="ollama">Ollama (Self-Hosted Local)</SelectItem>
-              <SelectItem value="openai-compatible">OpenAI-Compatible API</SelectItem>
+              <SelectItem value="ollama">Ollama (Local)</SelectItem>
+              <SelectItem value="openai-compatible">OpenAI-Compatible</SelectItem>
             </SelectContent>
           </Select>
         </div>
 
         <div class="space-y-1">
-          <Label class="text-xs">{{ t('settings.ai.modelLabel') }}</Label>
+          <Label for="ai-model-input" class="text-xs">{{ t('settings.ai.modelLabel') }}</Label>
           <Input
+            id="ai-model-input"
             v-model="model"
             :placeholder="provider === 'ollama' ? 'llama3.2' : provider === 'anthropic' ? 'claude-3-5-haiku-latest' : 'gpt-4o-mini'"
             class="h-8.5 text-xs"
@@ -174,11 +205,12 @@ async function handleReindex() {
         </div>
 
         <div class="space-y-1">
-          <Label class="text-xs">
+          <Label for="ai-apikey-input" class="text-xs">
             {{ t('settings.ai.apiKeyLabel') }}
             <span v-if="aiSettings?.hint" class="text-muted-foreground ml-1">({{ aiSettings.hint }})</span>
           </Label>
           <Input
+            id="ai-apikey-input"
             v-model="apiKey"
             type="password"
             :placeholder="provider === 'ollama' ? t('settings.ai.apiKeyOptionalOllama') : 'sk-...'"
@@ -187,8 +219,9 @@ async function handleReindex() {
         </div>
 
         <div class="space-y-1">
-          <Label class="text-xs">{{ t('settings.ai.baseUrlLabel') }}</Label>
+          <Label for="ai-baseurl-input" class="text-xs">{{ t('settings.ai.baseUrlLabel') }}</Label>
           <Input
+            id="ai-baseurl-input"
             v-model="baseUrl"
             :placeholder="provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1'"
             class="h-8.5 text-xs"
@@ -203,7 +236,7 @@ async function handleReindex() {
         </Button>
 
         <Button
-          v-if="aiSettings?.enabled && provider !== 'anthropic'"
+          v-if="aiSettings?.enabled && aiSettings?.provider !== 'anthropic'"
           type="button"
           variant="outline"
           size="sm"

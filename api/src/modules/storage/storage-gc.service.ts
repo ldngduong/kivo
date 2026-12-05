@@ -59,10 +59,10 @@ export class StorageGcService {
       return 0;
     }
 
-    const [tasks, checklistItems, attachments] = await Promise.all([
+    const [tasks, checklistItems, attachments, notes] = await Promise.all([
       this.prisma.task.findMany({
-        where: { workspace: { ownerId: userId }, imageUrl: { not: null } },
-        select: { imageUrl: true },
+        where: { workspace: { ownerId: userId } },
+        select: { imageUrl: true, description: true },
       }),
       this.prisma.checklistItem.findMany({
         where: {
@@ -75,14 +75,28 @@ export class StorageGcService {
         where: { ownerId: userId },
         select: { r2Key: true },
       }),
+      this.prisma.note.findMany({
+        where: { workspace: { ownerId: userId } },
+        select: { content: true },
+      }),
     ]);
 
     const referenced = new Set<string>();
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const embeddedKeyRegex = new RegExp(`${escapedPrefix}[^\\s)"'<>\\]]+`, 'g');
+    const collectEmbeddedKeys = (text?: string | null) => {
+      if (!text) return;
+      for (const match of text.matchAll(embeddedKeyRegex)) {
+        if (match[0]) referenced.add(match[0]);
+      }
+    };
+
     for (const row of tasks) {
       if (row.imageUrl) {
         const key = this.storage.extractKeyFromUrl(row.imageUrl);
         if (key) referenced.add(key);
       }
+      collectEmbeddedKeys(row.description);
     }
     for (const row of checklistItems) {
       if (row.imageUrl) {
@@ -92,6 +106,9 @@ export class StorageGcService {
     }
     for (const row of attachments) {
       referenced.add(row.r2Key);
+    }
+    for (const row of notes) {
+      collectEmbeddedKeys(row.content);
     }
 
     const cutoff = Date.now() - minAgeMs;

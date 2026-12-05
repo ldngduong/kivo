@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Trash2, Pencil, Check, X, Loader2, Tag } from 'lucide-vue-next'
 import {
@@ -12,11 +12,12 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useCreateLabel, useDeleteLabel, useUpdateLabel } from '../mutations/task.mutations'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import type { TaskLabelDto } from '../types/task.types'
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   labels: TaskLabelDto[]
 }>()
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const COLOR_PRESETS = [
   '#3b82f6',
@@ -49,9 +51,21 @@ const editingName = ref('')
 const editingColor = ref('#3b82f6')
 const errorMessage = ref('')
 
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      newName.value = ''
+      editingId.value = null
+      editingName.value = ''
+      errorMessage.value = ''
+    }
+  },
+)
+
 async function handleCreate() {
   const name = newName.value.trim()
-  if (!name) return
+  if (!name || createMutation.isPending.value) return
   errorMessage.value = ''
   try {
     await createMutation.mutateAsync({ name, color: newColor.value })
@@ -75,7 +89,7 @@ function cancelEdit() {
 
 async function saveEdit(id: string) {
   const name = editingName.value.trim()
-  if (!name) return
+  if (!name || updateMutation.isPending.value) return
   errorMessage.value = ''
   try {
     await updateMutation.mutateAsync({
@@ -89,7 +103,14 @@ async function saveEdit(id: string) {
 }
 
 async function handleDelete(id: string) {
-  if (!confirm(t('tasks.labels.deleteConfirm'))) return
+  if (deleteMutation.isPending.value) return
+  const confirmed = await confirm({
+    title: t('common.delete'),
+    description: t('tasks.labels.deleteConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   errorMessage.value = ''
   try {
     await deleteMutation.mutateAsync(id)

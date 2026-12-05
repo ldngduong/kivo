@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus } from 'lucide-vue-next'
+import { Plus, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -13,6 +13,8 @@ import {
   type CarouselApi,
 } from '@/components/ui/carousel'
 import BoardColumn from './BoardColumn.vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
   useCreateColumn,
   useUpdateColumn,
@@ -22,10 +24,12 @@ import {
 import type { BoardDto, TaskDto } from '../types/task.types'
 
 const { t } = useI18n()
+const { confirm, alert: showAlert } = useConfirmDialog()
 
 const props = defineProps<{
   board: BoardDto
   tasks: TaskDto[]
+  rollbackNonce?: number
 }>()
 
 const emit = defineEmits<{
@@ -50,6 +54,7 @@ const createColumnMutation = useCreateColumn()
 const updateColumnMutation = useUpdateColumn()
 const deleteColumnMutation = useDeleteColumn()
 const reorderColumnsMutation = useReorderColumns()
+const columnError = ref('')
 
 // Nhóm và sắp xếp task theo columnId một lần bằng computed
 const tasksByColumn = computed(() => {
@@ -78,10 +83,11 @@ function getColumnTasks(columnId: string): TaskDto[] {
 // ==========================================
 const isAddingColumn = ref(false)
 const newColumnName = ref('')
-const newColumnInputRef = ref<HTMLInputElement | null>(null)
+const newColumnInputRef = ref<InstanceType<typeof Input> | null>(null)
 
 function startAddColumn() {
   newColumnName.value = ''
+  columnError.value = ''
   isAddingColumn.value = true
   nextTick(() => {
     newColumnInputRef.value?.focus()
@@ -90,18 +96,22 @@ function startAddColumn() {
 
 async function saveNewColumn() {
   const name = newColumnName.value.trim()
-  if (!name) return
+  if (!name || createColumnMutation.isPending.value) return
+  columnError.value = ''
 
-  await createColumnMutation.mutateAsync({
-    boardId: props.board.id,
-    input: {
-      name,
-      position: props.board.columns.length,
-    },
-  })
-
-  newColumnName.value = ''
-  isAddingColumn.value = false
+  try {
+    await createColumnMutation.mutateAsync({
+      boardId: props.board.id,
+      input: {
+        name,
+        position: props.board.columns.length,
+      },
+    })
+    newColumnName.value = ''
+    isAddingColumn.value = false
+  } catch (err) {
+    columnError.value = getApiErrorMessage(err, t('common.error'))
+  }
 }
 
 function cancelAddColumn() {
@@ -113,17 +123,33 @@ function cancelAddColumn() {
 // ĐỔI TÊN & XÓA CỘT
 // ==========================================
 function handleRenameColumn(payload: { id: string; name: string }) {
-  updateColumnMutation.mutate({
-    id: payload.id,
-    input: { name: payload.name },
-  })
+  columnError.value = ''
+  updateColumnMutation.mutate(
+    {
+      id: payload.id,
+      input: { name: payload.name },
+    },
+    {
+      onError: (err) => {
+        columnError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 
 function handleToggleDoneColumn(payload: { id: string; isDoneColumn: boolean }) {
-  updateColumnMutation.mutate({
-    id: payload.id,
-    input: { isDoneColumn: payload.isDoneColumn },
-  })
+  columnError.value = ''
+  updateColumnMutation.mutate(
+    {
+      id: payload.id,
+      input: { isDoneColumn: payload.isDoneColumn },
+    },
+    {
+      onError: (err) => {
+        columnError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 
 function handleMoveColumn(payload: { id: string; direction: 'left' | 'right' }) {
@@ -135,22 +161,44 @@ function handleMoveColumn(payload: { id: string; direction: 'left' | 'right' }) 
   const [moved] = ids.splice(index, 1)
   if (!moved) return
   ids.splice(targetIndex, 0, moved)
-  reorderColumnsMutation.mutate({
-    boardId: props.board.id,
-    columnIds: ids,
-  })
+  columnError.value = ''
+  reorderColumnsMutation.mutate(
+    {
+      boardId: props.board.id,
+      columnIds: ids,
+    },
+    {
+      onError: (err) => {
+        columnError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
 }
 
-function handleDeleteColumn(columnId: string) {
+async function handleDeleteColumn(columnId: string) {
   const colTasks = getColumnTasks(columnId)
   if (colTasks.length > 0) {
-    alert(t('tasks.columnNotEmptyAlert'))
+    await showAlert({
+      title: t('tasks.deleteColumn'),
+      description: t('tasks.columnNotEmptyAlert'),
+    })
     return
   }
 
-  if (confirm(t('tasks.confirmDeleteColumn'))) {
-    deleteColumnMutation.mutate(columnId)
-  }
+  const confirmed = await confirm({
+    title: t('tasks.deleteColumn'),
+    description: t('tasks.confirmDeleteColumn'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+
+  columnError.value = ''
+  deleteColumnMutation.mutate(columnId, {
+    onError: (err) => {
+      columnError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
 }
 
 // ==========================================
@@ -159,9 +207,6 @@ function handleDeleteColumn(columnId: string) {
 const emblaApi = ref<CarouselApi | null>(null)
 const isDraggingCard = ref(false)
 
-// Độ rộng cột thích ứng thông minh:
-// - Mobile (< 768px): 86vw để hiển thị trọn vẹn 1 cột và 1 phần mép cột tiếp theo
-// - Desktop (>= 768px): Nếu <= 3 cột thì dàn đều màn hình (md:basis-1/2 lg:basis-1/3), nếu nhiều cột thì cuộn carousel với bề rộng cố định
 const columnBasisClass = computed(() => {
   if (props.board.columns.length <= 3) {
     return 'basis-[86vw] sm:basis-[340px] md:basis-1/2 lg:basis-1/3'
@@ -169,39 +214,30 @@ const columnBasisClass = computed(() => {
   return 'basis-[86vw] sm:basis-[320px] md:basis-[330px] lg:basis-[340px] xl:basis-[360px]'
 })
 
-// Cấu hình Embla Carousel:
-// - Cho phép kéo chuột trên PC & vuốt ngón tay trên Mobile (dragFree: true)
-// - watchDrag: Tách biệt rõ ràng thao tác kéo Carousel và kéo task con (SortableJS)
 const carouselOptions = computed(() => ({
   align: 'start' as const,
   containScroll: 'trimSnaps' as const,
   dragFree: true,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  watchDrag: (_embla: any, event: MouseEvent | TouchEvent) => {
+  watchDrag: (_embla: unknown, event: MouseEvent | TouchEvent) => {
     const target = event.target as HTMLElement | null
     if (!target) return true
 
-    // 1. Chạm vào thẻ task -> Nhường cho VueDraggable kéo thả task
     if (target.closest('.task-card-wrapper') || target.closest('[data-task-id]')) {
       return false
     }
 
-    // 2. Chạm vào nút bấm, ô nhập, dropdown -> Nhường cho click & gõ chữ
     if (target.closest('button, input, textarea, select, [role="button"], [role="menuitem"], a')) {
       return false
     }
 
-    // 3. Đang trong quá trình kéo task -> Không kích hoạt kéo carousel
     if (isDraggingCard.value) {
       return false
     }
 
-    // Mọi vị trí còn lại (header cột, vùng đệm, khoảng cách giữa các cột, nền bảng) -> Kéo ngang carousel mượt mà
     return true
   },
 }))
 
-// Cập nhật lại Carousel khi số lượng cột thay đổi
 watch(
   () => props.board.columns.length,
   () => {
@@ -238,22 +274,17 @@ function checkEdgeScroll() {
   const now = Date.now()
   const edgeThreshold = 90
 
-  // Lấy tọa độ mép bảng Kanban thực tế thay vì mép cửa sổ window (tránh bị lệch do sidebar bên trái)
   const rect = boardContainerRef.value?.getBoundingClientRect()
   const leftEdge = rect ? rect.left : 0
   const rightEdge = rect ? rect.right : window.innerWidth
 
-  // Giãn cách mỗi lần trượt cột 500ms để chuyển tiếp êm ái
   if (now - lastEdgeScrollTime > 500) {
-    // Mép trái: Kích hoạt khi kéo gần mũi tên trái (trong khoảng 90px từ mép trái bảng Kanban)
     if (currentPointerX > 0 && currentPointerX <= leftEdge + edgeThreshold) {
       if (emblaApi.value.canScrollPrev()) {
         emblaApi.value.scrollPrev()
         lastEdgeScrollTime = now
       }
-    }
-    // Mép phải: Kích hoạt khi kéo gần mũi tên phải (trong khoảng 90px từ mép phải bảng Kanban)
-    else if (currentPointerX >= rightEdge - edgeThreshold && currentPointerX <= window.innerWidth) {
+    } else if (currentPointerX >= rightEdge - edgeThreshold && currentPointerX <= window.innerWidth) {
       if (emblaApi.value.canScrollNext()) {
         emblaApi.value.scrollNext()
         lastEdgeScrollTime = now
@@ -300,13 +331,27 @@ onUnmounted(() => {
     ref="boardContainerRef"
     class="flex-1 h-full w-full flex flex-col min-h-0 select-none relative group/kanban"
   >
+    <div
+      v-if="columnError"
+      class="mb-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+    >
+      <span>{{ columnError }}</span>
+      <button
+        type="button"
+        :aria-label="t('common.cancel')"
+        class="p-0.5 rounded hover:bg-destructive/15 cursor-pointer"
+        @click="columnError = ''"
+      >
+        <X class="h-3.5 w-3.5" />
+      </button>
+    </div>
+
     <Carousel
       class="flex-1 h-full w-full flex flex-col min-h-0"
       :opts="carouselOptions"
       @init-api="(api) => (emblaApi = api)"
     >
       <CarouselContent class="h-full items-stretch pb-2">
-        <!-- Danh sách các cột hiện có -->
         <CarouselItem
           v-for="(col, colIndex) in board.columns"
           :key="col.id"
@@ -316,6 +361,7 @@ onUnmounted(() => {
           <BoardColumn
             :column="col"
             :tasks="getColumnTasks(col.id)"
+            :rollback-nonce="rollbackNonce"
             :can-move-left="colIndex > 0"
             :can-move-right="colIndex < board.columns.length - 1"
             @add-task="(colId) => emit('addTask', colId)"
@@ -333,11 +379,9 @@ onUnmounted(() => {
           />
         </CarouselItem>
 
-        <!-- Khối Thêm cột mới (Add column) ở cuối carousel -->
         <CarouselItem
           class="basis-[86vw] sm:basis-[280px] md:basis-[300px] shrink-0 h-full flex flex-col justify-start"
         >
-          <!-- Form nhập tên cột mới khi đang mở -->
           <div
             v-if="isAddingColumn"
             class="border border-border/60 rounded-lg bg-card p-3 shadow-xs space-y-2.5"
@@ -354,6 +398,7 @@ onUnmounted(() => {
 
             <div class="flex items-center gap-1.5 justify-end">
               <Button
+                type="button"
                 size="sm"
                 variant="ghost"
                 class="h-7 text-xs rounded-md"
@@ -363,6 +408,7 @@ onUnmounted(() => {
                 {{ t('common.cancel') }}
               </Button>
               <Button
+                type="button"
                 size="sm"
                 class="h-7 text-xs font-medium rounded-md"
                 :disabled="!newColumnName.trim() || createColumnMutation.isPending.value"
@@ -373,7 +419,6 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Nút bấm mở form thêm cột -->
           <button
             v-else
             type="button"
@@ -386,12 +431,11 @@ onUnmounted(() => {
         </CarouselItem>
       </CarouselContent>
 
-      <!-- Nút điều hướng Carousel Next/Previous trên cả Mobile và Desktop -->
       <CarouselPrevious
-        class="flex left-1 md:-left-3.5 top-1/2 -translate-y-1/2 z-30 size-8 md:size-8.5 rounded-full shadow-md bg-background/90 backdrop-blur-md hover:bg-background border border-border/80 transition-all opacity-90 hover:opacity-100 md:opacity-0 md:group-hover/kanban:opacity-100 disabled:opacity-0 disabled:pointer-events-none"
+        class="flex left-1 md:-left-3.5 top-1/2 -translate-y-1/2 z-30 size-8 md:size-8.5 rounded-full shadow-md bg-background/90 backdrop-blur-md hover:bg-background border border-border/80 transition-all opacity-90 hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/kanban:opacity-100 disabled:opacity-0 disabled:pointer-events-none"
       />
       <CarouselNext
-        class="flex right-1 md:-right-3.5 top-1/2 -translate-y-1/2 z-30 size-8 md:size-8.5 rounded-full shadow-md bg-background/90 backdrop-blur-md hover:bg-background border border-border/80 transition-all opacity-90 hover:opacity-100 md:opacity-0 md:group-hover/kanban:opacity-100 disabled:opacity-0 disabled:pointer-events-none"
+        class="flex right-1 md:-right-3.5 top-1/2 -translate-y-1/2 z-30 size-8 md:size-8.5 rounded-full shadow-md bg-background/90 backdrop-blur-md hover:bg-background border border-border/80 transition-all opacity-90 hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/kanban:opacity-100 disabled:opacity-0 disabled:pointer-events-none"
       />
     </Carousel>
   </div>

@@ -84,10 +84,18 @@ export class AiEnrichmentService {
       userPrompt,
     );
     const parsed = parseJsonObject<{
-      summary?: string;
+      summary?: string | string[];
       suggestedTags?: string[];
     }>(raw);
-    const summary = (parsed?.summary?.trim() || raw.trim()).slice(0, 2_000);
+    const parsedSummary = Array.isArray(parsed?.summary)
+      ? parsed.summary
+          .map((line) => String(line ?? '').trim())
+          .filter(Boolean)
+          .join('\n')
+      : typeof parsed?.summary === 'string'
+        ? parsed.summary.trim()
+        : '';
+    const summary = (parsedSummary || raw.trim()).slice(0, 2_000);
     const suggestedTags = Array.isArray(parsed?.suggestedTags)
       ? parsed.suggestedTags
           .map((t) => cleanText(String(t), 32).toLowerCase())
@@ -293,6 +301,8 @@ export class AiEnrichmentService {
       }
       const rows = await this.prisma.embedding.findMany({
         where: { workspaceId },
+        take: 500,
+        orderBy: { updatedAt: 'desc' },
         select: { entityType: true, entityId: true, vector: true },
       });
       if (rows.length === 0) {

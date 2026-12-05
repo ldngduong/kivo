@@ -35,6 +35,13 @@ export interface UpdateNoteInput {
   tags?: string[];
   taskIds?: string[];
   bookmarkIds?: string[];
+  expectedUpdatedAt?: Date;
+}
+
+export class NoteVersionConflictError extends Error {
+  constructor() {
+    super('Note version conflict');
+  }
 }
 
 @Injectable()
@@ -136,12 +143,22 @@ export class NotesRepository {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      const data: Prisma.NoteUncheckedUpdateInput = {};
+      const data: Prisma.NoteUncheckedUpdateInput = {
+        updatedAt: new Date(),
+      };
       if (input.title !== undefined) data.title = input.title;
       if (input.content !== undefined) data.content = input.content;
       if (input.isPinned !== undefined) data.isPinned = input.isPinned;
 
-      if (Object.keys(data).length > 0) {
+      if (input.expectedUpdatedAt) {
+        const res = await tx.note.updateMany({
+          where: { id, workspaceId, updatedAt: input.expectedUpdatedAt },
+          data,
+        });
+        if (res.count === 0) {
+          throw new NoteVersionConflictError();
+        }
+      } else {
         await tx.note.update({ where: { id }, data });
       }
       if (input.tags !== undefined) {

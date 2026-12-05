@@ -54,10 +54,7 @@ export class CalendarController {
     @CurrentUser() user: SessionUser,
     @Req() req: Request,
   ): Promise<CalendarFeedTokenResponseDto> {
-    const proto =
-      (req.headers['x-forwarded-proto'] as string | undefined)
-        ?.split(',')[0]
-        ?.trim() || req.protocol;
+    const proto = req.protocol || 'https';
     const host = req.get('host');
     const origin = host ? `${proto}://${host}` : undefined;
     return this.calendarService.generateToken(user.id, origin);

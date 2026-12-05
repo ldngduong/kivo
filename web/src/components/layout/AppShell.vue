@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { onKeyStroke } from '@vueuse/core'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
@@ -10,6 +11,7 @@ import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { useUiStore } from '@/stores/ui.store'
 import { useWorkspaceStore } from '@/stores/workspace.store'
 
+const { t } = useI18n()
 const route = useRoute()
 const uiStore = useUiStore()
 const workspaceStore = useWorkspaceStore()
@@ -45,7 +47,12 @@ watch(
 )
 
 onKeyStroke('Escape', () => {
-  if (isMobileSidebarOpen.value) {
+  if (!isMobileSidebarOpen.value) return
+  // Nhường Escape cho Dialog/AlertDialog/Popover đang mở phía trên sidebar
+  const hasOverlayModal = document.querySelector(
+    '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"]',
+  )
+  if (!hasOverlayModal) {
     closeMobileSidebar()
   }
 })
@@ -80,7 +87,7 @@ onKeyStroke(['n', 'N'], (e) => {
       class="fixed inset-0 z-50 flex md:hidden"
       role="dialog"
       aria-modal="true"
-      aria-label="Navigation menu"
+      :aria-label="t('nav.menu')"
     >
       <!-- Backdrop -->
       <div
@@ -88,7 +95,7 @@ onKeyStroke(['n', 'N'], (e) => {
         @click="closeMobileSidebar"
       />
       <!-- Sidebar Panel trượt ra từ bên trái -->
-      <div class="relative flex-1 flex flex-col max-w-xs w-full bg-card shadow-2xl z-10">
+      <div class="relative flex-1 flex flex-col max-w-[85vw] sm:max-w-xs w-full bg-card shadow-2xl z-10">
         <AppSidebar :mobile="true" @navigate="closeMobileSidebar" />
       </div>
     </div>

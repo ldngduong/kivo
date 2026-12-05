@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { copyToClipboard } from '@/lib/clipboard'
 import {
   AlertCircle,
   Bell,
@@ -55,20 +56,24 @@ function extractDomain(url: string) {
   }
 }
 
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+onUnmounted(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
+
 function openUrl() {
   window.open(props.bookmark.url, '_blank', 'noopener,noreferrer')
 }
 
 async function copyUrl() {
-  try {
-    await navigator.clipboard.writeText(props.bookmark.url)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch (err) {
-    console.error('Không thể sao chép liên kết:', err)
-  }
+  const ok = await copyToClipboard(props.bookmark.url)
+  if (!ok) return
+  copied.value = true
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
+    copied.value = false
+  }, 2000)
 }
 
 function getCollectionName(id: string | null) {

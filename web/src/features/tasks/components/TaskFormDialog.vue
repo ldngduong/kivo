@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
@@ -28,10 +28,11 @@ import {
 import TaskDetailView from './TaskDetailView.vue'
 import TaskDueDatePicker from './TaskDueDatePicker.vue'
 import TaskCoverLightbox from './TaskCoverLightbox.vue'
-import { taskSchema } from '../schemas/task.schema'
+import { createTaskSchema } from '../schemas/task.schema'
 import { formatColumnName, resolveImageUrl } from '../utils/task.utils'
 import { uploadImage } from '@/lib/api/storage.api'
 import { getApiErrorMessage } from '@/lib/api/api-error'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import type { BoardColumnDto, TaskDto, TaskLabelDto, TaskPriority } from '../types/task.types'
 import type { BookmarkDto } from '@/features/bookmarks/types/bookmark.types'
 
@@ -115,8 +116,10 @@ function toggleBookmarkId(id: string) {
   }
 }
 
+const taskValidationSchema = computed(() => toTypedSchema(createTaskSchema(t)))
+
 const { handleSubmit, defineField, errors, resetForm, setFieldValue } = useForm({
-  validationSchema: toTypedSchema(taskSchema),
+  validationSchema: taskValidationSchema,
   initialValues: {
     title: '',
     description: '',
@@ -218,7 +221,10 @@ watch(
       })
     }
   },
+  { immediate: true },
 )
+
+const { confirm } = useConfirmDialog()
 
 watch(isEditing, (editing) => {
   if (editing && props.taskToEdit) {
@@ -256,9 +262,15 @@ function handleRemoveFormCover() {
   setFieldValue('imageUrl', null)
 }
 
-function handleDelete() {
+async function handleDelete() {
   if (!props.taskToEdit) return
-  if (confirm(t('tasks.detail.deleteConfirm'))) {
+  const confirmed = await confirm({
+    title: t('common.delete'),
+    description: t('tasks.detail.deleteConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (confirmed) {
     emit('delete', props.taskToEdit.id)
     emit('update:open', false)
   }
@@ -287,6 +299,7 @@ function toDueAtIso(date: CalendarDate | undefined, time: string): string | null
 }
 
 const onSubmit = handleSubmit(async (values) => {
+  if (props.isSubmitting || isSubmittingFormCover.value) return
   formCoverError.value = ''
   formSubmitError.value = ''
   let finalImageUrl: string | null = values.imageUrl || null
@@ -351,7 +364,7 @@ onUnmounted(() => {
   <Dialog :open="open" @update:open="(val) => emit('update:open', val)">
     <DialogContent
       :show-close-button="true"
-      class="!max-w-[1020px] !w-[94vw] max-h-[88vh] flex flex-col p-0 gap-0 select-none border-border/60 overflow-hidden rounded-lg shadow-xl"
+      class="!max-w-[1020px] !w-[94vw] max-h-[88dvh] flex flex-col p-0 gap-0 select-none border-border/60 overflow-hidden rounded-lg shadow-xl"
     >
       <TaskDetailView
         v-if="taskToEdit && !isEditing"
@@ -361,13 +374,13 @@ onUnmounted(() => {
         @edit="isEditing = true"
         @archive="handleArchive"
         @delete="handleDelete"
-        @toggle-complete="emit('toggleComplete', taskToEdit!)"
-        @add-reminder="emit('addReminder', taskToEdit!)"
+        @toggle-complete="emit('toggleComplete', taskToEdit)"
+        @add-reminder="emit('addReminder', taskToEdit)"
         @preview="(url) => (previewCoverUrl = url)"
-        @update-image="(url) => emit('updateImage', taskToEdit!.id, url)"
+        @update-image="(url) => taskToEdit && emit('updateImage', taskToEdit.id, url)"
       />
 
-      <ScrollArea v-else class="flex-1 min-h-0 max-h-[88vh]">
+      <ScrollArea v-else class="flex-1 min-h-0 max-h-[88dvh]">
         <div class="p-5 sm:p-6 space-y-4">
           <DialogHeader class="pr-8">
             <div v-if="taskToEdit" class="pb-1">
@@ -619,7 +632,7 @@ onUnmounted(() => {
               {{ formSubmitError }}
             </p>
 
-            <DialogFooter class="pt-3 border-t border-border/30 flex items-center justify-end gap-2">
+            <DialogFooter class="pt-3 border-t border-border/30 flex-row items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"

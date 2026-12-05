@@ -47,7 +47,7 @@ export class TasksController {
     @CurrentUser() user: SessionUser,
     @Query() query: ListTasksQueryDto,
   ): Promise<PaginatedResult<TaskResponseDto>> {
-    return this.tasksService.list(user.workspaceId, query);
+    return this.tasksService.list(user.workspaceId, query, user.timezone);
   }
 
   @Post()

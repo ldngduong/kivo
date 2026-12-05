@@ -17,6 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import type { TaskDto, TaskPriority } from '../types/task.types'
 
 const props = defineProps<{
@@ -31,6 +32,19 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { confirm } = useConfirmDialog()
+
+async function handleDelete() {
+  const confirmed = await confirm({
+    title: t('common.delete'),
+    description: t('tasks.detail.deleteConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (confirmed) {
+    emit('delete', props.task.id)
+  }
+}
 
 // Màu sắc và pill styling theo Priority (màu trơn, không viền)
 const priorityConfig = computed<Record<TaskPriority, { label: string; class: string }>>(() => ({
@@ -134,7 +148,7 @@ const checklistStats = computed(() => {
 
 <template>
   <div
-    class="group relative rounded-lg bg-card p-3.5 transition-all hover:border-border hover:shadow-md cursor-grab active:cursor-grabbing select-none"
+    class="group relative rounded-lg border border-border/40 bg-card p-3.5 transition-all hover:border-border hover:shadow-md cursor-grab active:cursor-grabbing select-none"
     @click="emit('edit', task)"
   >
     <!-- Hàng trên: Checkbox hoàn thành + Tiêu đề (trái) + Nút Menu 3 chấm (phải) -->
@@ -144,6 +158,7 @@ const checklistStats = computed(() => {
           type="button"
           class="mt-0.5 shrink-0 text-muted-foreground hover:text-emerald-500 transition-colors cursor-pointer"
           :title="task.isCompleted ? t('tasks.detail.incompleted') : t('tasks.detail.completed')"
+          :aria-label="task.isCompleted ? t('tasks.detail.incompleted') : t('tasks.detail.completed')"
           @click.stop="emit('toggleComplete', task)"
         >
           <CheckCircle2 v-if="task.isCompleted" class="h-4 w-4 text-emerald-500" />
@@ -179,7 +194,7 @@ const checklistStats = computed(() => {
               <span>{{ t('tasks.detail.archive') }}</span>
             </DropdownMenuItem>
             <DropdownMenuItem
-              @click="emit('delete', task.id)"
+              @click="handleDelete"
               class="cursor-pointer text-xs text-destructive focus:text-destructive"
             >
               <Trash2 class="mr-2 h-3.5 w-3.5" />
@@ -234,17 +249,17 @@ const checklistStats = computed(() => {
     </div>
 
     <!-- Hàng dưới cùng: Badge độ ưu tiên (trái, màu trơn, không viền) + Tiến độ & Hạn chót (phải) -->
-    <div class="mt-3 flex items-center justify-between gap-2">
+    <div class="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
       <!-- Badge độ ưu tiên (màu trơn, không viền) -->
       <span
-        class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium"
+        class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium shrink-0"
         :class="currentPriority.class"
       >
         {{ currentPriority.label }}
       </span>
 
       <!-- Phía phải: Bookmark liên kết, Lặp lại, Checklist & Hạn chót -->
-      <div class="flex items-center gap-2 text-[11px] font-medium shrink-0">
+      <div class="flex flex-wrap items-center gap-2 text-[11px] font-medium min-w-0">
         <span
           v-if="task.recurrenceRule"
           class="inline-flex items-center text-primary/80"

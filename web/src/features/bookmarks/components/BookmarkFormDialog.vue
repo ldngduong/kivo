@@ -348,8 +348,9 @@ function handleSubmit() {
           />
           <button
             type="button"
-            class="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
-            title="Xóa ảnh xem trước"
+            class="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors cursor-pointer"
+            :title="t('common.delete')"
+            :aria-label="t('common.delete')"
             @click="extractedImageUrl = null"
           >
             <X class="h-3 w-3" />
@@ -421,6 +422,7 @@ function handleSubmit() {
               #{{ tag }}
               <button
                 type="button"
+                :aria-label="t('common.delete')"
                 class="hover:text-destructive cursor-pointer"
                 @click="removeTag(tag)"
               >
@@ -438,7 +440,7 @@ function handleSubmit() {
           </div>
         </div>
 
-        <DialogFooter class="pt-2 flex items-center justify-end gap-2">
+        <DialogFooter class="pt-2 flex-row items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"

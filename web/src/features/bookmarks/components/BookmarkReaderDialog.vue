@@ -44,21 +44,34 @@ const isCapturing = ref(false)
 const isSummarizing = ref(false)
 const errorMessage = ref('')
 const reader = ref<BookmarkReaderDto | null>(null)
+const fallbackSummary = ref('')
 const suggestedTags = ref<string[]>([])
+let loadSeq = 0
 
 const renderedHtml = computed(() => renderMarkdown(reader.value?.markdownContent))
+const effectiveSummary = computed(() => reader.value?.aiSummary || fallbackSummary.value)
 
 async function loadReader() {
   if (!props.bookmark) return
+  const seq = ++loadSeq
+  const targetId = props.bookmark.id
   isLoading.value = true
   errorMessage.value = ''
+  fallbackSummary.value = ''
   suggestedTags.value = []
   try {
-    reader.value = await getBookmarkReader(props.bookmark.id)
+    const data = await getBookmarkReader(targetId)
+    if (seq === loadSeq && props.bookmark?.id === targetId) {
+      reader.value = data
+    }
   } catch (err) {
-    errorMessage.value = getApiErrorMessage(err, t('common.error'))
+    if (seq === loadSeq && props.bookmark?.id === targetId) {
+      errorMessage.value = getApiErrorMessage(err, t('common.error'))
+    }
   } finally {
-    isLoading.value = false
+    if (seq === loadSeq) {
+      isLoading.value = false
+    }
   }
 }
 
@@ -68,7 +81,9 @@ watch(
     if (isOpen && props.bookmark) {
       void loadReader()
     } else {
+      loadSeq += 1
       reader.value = null
+      fallbackSummary.value = ''
       errorMessage.value = ''
       suggestedTags.value = []
     }
@@ -76,34 +91,49 @@ watch(
 )
 
 async function handleCaptureSnapshot() {
-  if (!props.bookmark) return
+  if (!props.bookmark || isCapturing.value) return
+  const targetId = props.bookmark.id
   isCapturing.value = true
   errorMessage.value = ''
   try {
-    reader.value = await captureBookmarkSnapshot(props.bookmark.id)
-    emit('snapshotUpdated', props.bookmark.id)
+    const data = await captureBookmarkSnapshot(targetId)
+    if (props.bookmark?.id === targetId) {
+      reader.value = data
+    }
+    emit('snapshotUpdated', targetId)
   } catch (err) {
-    errorMessage.value = getApiErrorMessage(err, t('common.error'))
+    if (props.bookmark?.id === targetId) {
+      errorMessage.value = getApiErrorMessage(err, t('common.error'))
+    }
   } finally {
     isCapturing.value = false
   }
 }
 
 async function handleAiSummarize() {
-  if (!props.bookmark) return
+  if (!props.bookmark || isSummarizing.value) return
+  const targetId = props.bookmark.id
   isSummarizing.value = true
   errorMessage.value = ''
   try {
     const { data } = await http.post<{ summary: string; suggestedTags: string[] }>(
-      `/ai/bookmarks/${props.bookmark.id}/summarize`,
+      `/ai/bookmarks/${targetId}/summarize`,
+      undefined,
+      { timeout: 60_000 },
     )
-    if (reader.value) {
-      reader.value = { ...reader.value, aiSummary: data.summary }
+    if (props.bookmark?.id === targetId) {
+      if (reader.value) {
+        reader.value = { ...reader.value, aiSummary: data.summary }
+      } else {
+        fallbackSummary.value = data.summary
+      }
+      suggestedTags.value = data.suggestedTags || []
     }
-    suggestedTags.value = data.suggestedTags || []
-    emit('snapshotUpdated', props.bookmark.id)
+    emit('snapshotUpdated', targetId)
   } catch (err) {
-    errorMessage.value = getApiErrorMessage(err, t('common.error'))
+    if (props.bookmark?.id === targetId) {
+      errorMessage.value = getApiErrorMessage(err, t('common.error'))
+    }
   } finally {
     isSummarizing.value = false
   }
@@ -113,7 +143,7 @@ async function handleAiSummarize() {
 <template>
   <Dialog :open="open" @update:open="(v) => emit('update:open', v)">
     <DialogContent
-      class="!max-w-3xl !w-[94vw] max-h-[88vh] flex flex-col p-0 gap-0 overflow-hidden rounded-xl"
+      class="!max-w-3xl !w-[94vw] max-h-[88dvh] flex flex-col p-0 gap-0 overflow-hidden rounded-xl"
     >
       <DialogHeader class="px-5 py-4 border-b border-border/40 pr-12 shrink-0">
         <DialogTitle class="text-base sm:text-lg font-bold leading-snug break-words">
@@ -125,7 +155,7 @@ async function handleAiSummarize() {
             :href="bookmark.url"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 text-primary hover:underline truncate max-w-md"
+            class="inline-flex items-center gap-1 text-primary hover:underline truncate max-w-full sm:max-w-md"
           >
             <ExternalLink class="h-3 w-3 shrink-0" />
             <span class="truncate">{{ bookmark.url }}</span>
@@ -169,7 +199,7 @@ async function handleAiSummarize() {
           </Button>
         </div>
 
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 flex-wrap">
           <Button
             type="button"
             variant="outline"
@@ -209,7 +239,7 @@ async function handleAiSummarize() {
 
         <!-- AI Summary Banner -->
         <div
-          v-if="reader?.aiSummary"
+          v-if="effectiveSummary"
           class="rounded-lg border border-primary/25 bg-primary/5 p-3.5 space-y-2"
         >
           <div class="flex items-center gap-1.5 text-xs font-semibold text-primary">
@@ -217,7 +247,7 @@ async function handleAiSummarize() {
             <span>{{ t('bookmarks.reader.aiSummaryTitle') }}</span>
           </div>
           <div class="text-xs text-foreground/90 whitespace-pre-line leading-relaxed select-text">
-            {{ reader.aiSummary }}
+            {{ effectiveSummary }}
           </div>
           <div v-if="suggestedTags.length > 0" class="flex items-center gap-1.5 flex-wrap pt-1">
             <span
@@ -287,11 +317,15 @@ async function handleAiSummarize() {
 .kivo-prose :deep(p) {
   margin-bottom: 0.75rem;
 }
-.kivo-prose :deep(ul),
-.kivo-prose :deep(ol) {
+.kivo-prose :deep(ul) {
   padding-left: 1.25rem;
   margin-bottom: 0.75rem;
   list-style: disc;
+}
+.kivo-prose :deep(ol) {
+  padding-left: 1.25rem;
+  margin-bottom: 0.75rem;
+  list-style: decimal;
 }
 .kivo-prose :deep(blockquote) {
   border-left: 3px solid var(--border);
@@ -305,6 +339,19 @@ async function handleAiSummarize() {
   border-radius: 0.5rem;
   overflow-x: auto;
   font-size: 0.8rem;
+  margin: 0.75rem 0;
+}
+.kivo-prose :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 0.75rem 0;
+}
+.kivo-prose :deep(table) {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+  border-collapse: collapse;
   margin: 0.75rem 0;
 }
 .kivo-prose :deep(a) {

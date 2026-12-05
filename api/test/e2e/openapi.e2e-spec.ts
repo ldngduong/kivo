@@ -64,7 +64,7 @@ describe('OpenAPI contract', () => {
 
   it('publishes a described document', () => {
     expect(document.openapi).toMatch(/^3\./);
-    expect(document.info.title).toBe('MyWorkspace API');
+    expect(document.info.title).toBe('Kivo API');
     expect(document.info.version).toBe('1.0.0');
   });
 
@@ -224,7 +224,7 @@ describe('OpenAPI contract', () => {
   it('serves the JSON document at both URLs', async () => {
     const legacy = await request(app.getHttpServer()).get('/api/v1/docs-json');
     expect(legacy.status).toBe(200);
-    expect(legacy.body.info.title).toBe('MyWorkspace API');
+    expect(legacy.body.info.title).toBe('Kivo API');
     expect(legacy.body.info.description).toContain('Xác thực');
   });
 });

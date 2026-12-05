@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import type { Reminder } from '../../generated/prisma/client.js';
 import {
   AppException,
   badRequest,
@@ -6,6 +7,7 @@ import {
   ErrorCode,
   notFound,
 } from '../../common/errors/app-exception.js';
+import { isUniqueConstraintViolation } from '../../common/utils/prisma-errors.js';
 import {
   paginated,
   type PaginatedResult,
@@ -249,10 +251,20 @@ export class RemindersService {
     assertSchedulable(nextScheduledAt);
 
     if (reminder.status === 'PENDING') {
-      const updated = await this.remindersRepository.update(workspaceId, id, {
-        scheduledAt: nextScheduledAt,
-        timezone: timeZone,
-      });
+      let updated: Reminder | null;
+      try {
+        updated = await this.remindersRepository.update(workspaceId, id, {
+          scheduledAt: nextScheduledAt,
+          timezone: timeZone,
+        });
+      } catch (err) {
+        if (isUniqueConstraintViolation(err)) {
+          throw conflict(
+            'A recurring occurrence is already scheduled at that exact time',
+          );
+        }
+        throw err;
+      }
       if (!updated) {
         throw conflict('The reminder is already being delivered');
       }
@@ -260,6 +272,11 @@ export class RemindersService {
         .cancel(reminder.id, reminder.scheduledAt)
         .catch(() => undefined);
       await this.scheduleSafely(updated.id, updated.scheduledAt);
+      void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+        entity: 'reminder',
+        id: updated.id,
+        action: 'updated',
+      });
       return toReminderResponse(updated);
     }
 
@@ -273,6 +290,11 @@ export class RemindersService {
       timezone: timeZone,
     });
     await this.scheduleSafely(snoozed.id, snoozed.scheduledAt);
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'reminder',
+      id: snoozed.id,
+      action: 'created',
+    });
     return toReminderResponse(snoozed);
   }
 

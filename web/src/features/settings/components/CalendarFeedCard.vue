@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Calendar, Check, Copy, Loader2, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { copyToClipboard } from '@/lib/clipboard'
 import { http } from '@/lib/api/http-client'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 
@@ -14,22 +16,29 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const enabled = ref(false)
 const generatedUrl = ref('')
 const isLoading = ref(false)
 const copied = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+onUnmounted(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
 
 async function loadStatus() {
   try {
     const { data } = await http.get<{ enabled: boolean }>('/calendar/feed-settings')
     enabled.value = data.enabled
-  } catch {
-    // non-fatal
+  } catch (err) {
+    emit('error', getApiErrorMessage(err, t('common.error')))
   }
 }
 
 async function handleGenerate() {
+  if (isLoading.value) return
   isLoading.value = true
   try {
     const { data } = await http.post<{ enabled: boolean; feedUrl: string }>('/calendar/feed-token')
@@ -44,7 +53,14 @@ async function handleGenerate() {
 }
 
 async function handleRevoke() {
-  if (!confirm(t('settings.calendar.revokeConfirm'))) return
+  if (isLoading.value) return
+  const confirmed = await confirm({
+    title: t('settings.calendar.revokeButton'),
+    description: t('settings.calendar.revokeConfirm'),
+    confirmLabel: t('settings.calendar.revokeButton'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   isLoading.value = true
   try {
     await http.delete('/calendar/feed-token')
@@ -60,9 +76,14 @@ async function handleRevoke() {
 
 async function copyFeedUrl() {
   if (!generatedUrl.value) return
-  await navigator.clipboard.writeText(generatedUrl.value)
+  const ok = await copyToClipboard(generatedUrl.value)
+  if (!ok) {
+    emit('error', t('common.copyFailed'))
+    return
+  }
   copied.value = true
-  setTimeout(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => {
     copied.value = false
   }, 2000)
 }
@@ -75,7 +96,7 @@ onMounted(() => {
 <template>
   <Card class="border-border/50">
     <CardHeader class="pb-3">
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2">
           <Calendar class="h-4 w-4 text-primary" />
           <CardTitle class="text-sm font-semibold">{{ t('settings.calendar.title') }}</CardTitle>

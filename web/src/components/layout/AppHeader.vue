@@ -49,6 +49,9 @@ function switchLanguage(lang: 'vi' | 'en') {
   uiStore.changeLocale(lang)
 }
 
+const isMac =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+
 const pageTitle = computed(() => {
   const routeName = route.name as string
   if (routeName === 'today') return t('nav.today')
@@ -57,7 +60,7 @@ const pageTitle = computed(() => {
   if (routeName === 'reminders') return t('nav.reminders')
   if (routeName === 'notes') return t('nav.notes')
   if (routeName === 'settings') return t('nav.settings')
-  return (route.meta.title as string) || 'Workspace'
+  return (route.meta.title as string) || t('common.workspace')
 })
 
 const initials = computed(() => {
@@ -74,11 +77,13 @@ const initials = computed(() => {
 async function handleLogout() {
   try {
     await logoutApi()
-  } catch (err) {
-    console.error('Lỗi khi đăng xuất:', err)
+  } catch {
+    // ignore network error on logout
   } finally {
     authStore.clearAuth()
     workspaceStore.reset()
+    uiStore.isQuickSearchOpen = false
+    uiStore.isInboxOpen = false
     queryClient.clear()
     await router.replace('/login')
   }
@@ -86,31 +91,35 @@ async function handleLogout() {
 </script>
 
 <template>
-  <header class="h-14 px-6 flex items-center justify-between shrink-0 select-none">
+  <header class="h-14 px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0 select-none">
     <!-- Bên trái: Nút toggle mobile & Tiêu đề trang -->
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
       <Button
+        type="button"
         variant="ghost"
         size="icon"
-        class="md:hidden h-8 w-8 text-muted-foreground"
+        class="md:hidden h-8 w-8 text-muted-foreground shrink-0"
+        :aria-label="t('nav.menu')"
         @click="$emit('toggleSidebar')"
       >
         <Menu class="h-4 w-4" />
-        <span class="sr-only">Toggle Sidebar</span>
+        <span class="sr-only">{{ t('nav.menu') }}</span>
       </Button>
-      <h1 class="text-xl font-semibold tracking-tight text-foreground">
+      <h1 class="text-base sm:text-xl font-semibold tracking-tight text-foreground truncate">
         {{ pageTitle }}
       </h1>
     </div>
 
     <!-- Bên phải: Tìm kiếm, Chuyển ngôn ngữ, Dark/Light mode, User Profile -->
-    <div class="flex items-center gap-2 sm:gap-3">
+    <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
       <!-- Nút Quick Capture Inbox (Alt+N) -->
       <Button
+        type="button"
         variant="ghost"
         size="icon"
         class="h-8 w-8 text-muted-foreground hover:text-foreground"
         :title="`${t('inbox.title')} (Alt+N)`"
+        :aria-label="t('inbox.title')"
         @click="uiStore.toggleInbox()"
       >
         <Inbox class="h-4 w-4" />
@@ -119,16 +128,18 @@ async function handleLogout() {
 
       <!-- Nút Search trên mobile -->
       <Button
+        type="button"
         variant="ghost"
         size="icon"
         class="sm:hidden h-8 w-8 text-muted-foreground"
+        :aria-label="t('common.search')"
         @click="uiStore.openQuickSearch"
       >
         <Search class="h-4 w-4" />
         <span class="sr-only">{{ t('common.search') }}</span>
       </Button>
 
-      <!-- Nút Search nhanh (Ctrl+K) trên desktop -->
+      <!-- Nút Search nhanh (Ctrl+K / ⌘K) trên desktop -->
       <button
         type="button"
         class="hidden sm:flex items-center gap-2 h-8 px-3 rounded-md border border-border/50 bg-muted/40 hover:bg-muted/70 text-xs text-muted-foreground transition-colors cursor-pointer"
@@ -137,7 +148,7 @@ async function handleLogout() {
         <Search class="h-3.5 w-3.5 text-muted-foreground/70" />
         <span>{{ t('common.search') }}</span>
         <kbd class="pointer-events-none ml-2 inline-flex h-4 select-none items-center gap-0.5 rounded border border-border/60 bg-background px-1.5 text-[10px] font-sans font-medium text-muted-foreground">
-          Ctrl K
+          {{ isMac ? '⌘K' : 'Ctrl K' }}
         </kbd>
       </button>
 
@@ -145,8 +156,10 @@ async function handleLogout() {
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
           <Button
+            type="button"
             variant="ghost"
             size="sm"
+            :aria-label="t('nav.switchLanguage')"
             class="h-8 px-2 text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground"
           >
             <Languages class="h-3.5 w-3.5" />
@@ -173,15 +186,17 @@ async function handleLogout() {
 
       <!-- Nút chuyển Dark / Light Mode -->
       <Button
+        type="button"
         variant="ghost"
         size="icon"
         class="h-8 w-8 text-muted-foreground hover:text-foreground"
         :title="uiStore.isDark ? t('theme.light') : t('theme.dark')"
+        :aria-label="uiStore.isDark ? t('theme.light') : t('theme.dark')"
         @click="uiStore.toggleDark()"
       >
         <Sun v-if="uiStore.isDark" class="h-4 w-4 text-amber-400 transition-transform rotate-0 scale-100" />
         <Moon v-else class="h-4 w-4 transition-transform rotate-0 scale-100" />
-        <span class="sr-only">Toggle theme</span>
+        <span class="sr-only">{{ uiStore.isDark ? t('theme.light') : t('theme.dark') }}</span>
       </Button>
 
       <!-- User Dropdown Menu -->
@@ -189,7 +204,8 @@ async function handleLogout() {
         <DropdownMenuTrigger as-child>
           <button
             type="button"
-            class="flex items-center gap-2.5 p-0.5 rounded-full hover:ring-2 hover:ring-muted transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('auth.accountSettings')"
+            class="flex items-center gap-2.5 p-0.5 rounded-full hover:ring-2 hover:ring-muted transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           >
             <Avatar class="h-8 w-8 border border-border/40">
               <AvatarFallback class="bg-primary/10 text-primary text-xs font-semibold">

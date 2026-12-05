@@ -21,6 +21,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import PaginationBar from '@/components/common/PaginationBar.vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { getApiErrorMessage } from '@/lib/api/api-error'
 import { useTasks } from '../queries/task.queries'
 import { useDeleteTask, useRestoreTask } from '../mutations/task.mutations'
 import type { TaskDto, TasksQueryParams } from '../types/task.types'
@@ -35,12 +37,25 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const searchQuery = ref('')
 const debouncedSearch = refDebounced(searchQuery, 350)
 const page = ref(1)
+const actionError = ref('')
 
-watch([debouncedSearch, () => props.open], () => {
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      searchQuery.value = ''
+      page.value = 1
+      actionError.value = ''
+    }
+  },
+)
+
+watch([debouncedSearch, () => props.boardId], () => {
   page.value = 1
 })
 
@@ -62,19 +77,35 @@ const restoreMutation = useRestoreTask()
 const deleteMutation = useDeleteTask()
 
 function handleRestore(taskId: string) {
-  restoreMutation.mutate(taskId)
+  actionError.value = ''
+  restoreMutation.mutate(taskId, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
 }
 
-function handleDelete(taskId: string) {
-  if (confirm(t('tasks.archivedTasksDialog.deleteConfirm'))) {
-    deleteMutation.mutate(taskId)
-  }
+async function handleDelete(taskId: string) {
+  const confirmed = await confirm({
+    title: t('tasks.archivedTasksDialog.deletePermanently'),
+    description: t('tasks.archivedTasksDialog.deleteConfirm'),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+  actionError.value = ''
+  deleteMutation.mutate(taskId, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
 }
 
 function formatDate(dateStr?: string | null) {
   if (!dateStr) return ''
   try {
     const d = new Date(dateStr)
+    if (Number.isNaN(d.getTime())) return ''
     return d.toLocaleDateString(locale.value === 'vi' ? 'vi-VN' : 'en-US', {
       day: '2-digit',
       month: '2-digit',
@@ -88,7 +119,7 @@ function formatDate(dateStr?: string | null) {
 
 <template>
   <Dialog :open="open" @update:open="(val) => emit('update:open', val)">
-    <DialogContent class="sm:max-w-2xl w-[92vw] max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden rounded-lg select-none shadow-xl border-border/60">
+    <DialogContent class="sm:max-w-2xl w-[92vw] max-h-[85dvh] flex flex-col p-0 gap-0 overflow-hidden rounded-lg select-none shadow-xl border-border/60">
       <!-- Header -->
       <DialogHeader class="p-5 pb-3 border-b border-border/40">
         <div class="flex items-center gap-3">
@@ -115,6 +146,9 @@ function formatDate(dateStr?: string | null) {
 
       <!-- Danh sách task đã lưu trữ -->
       <div class="flex-1 overflow-y-auto p-5 space-y-2.5 scrollbar-thin scrollbar-thumb-muted-foreground/20 scrollbar-track-transparent">
+        <p v-if="actionError" class="text-xs text-destructive bg-destructive/10 border border-destructive/25 rounded-lg px-3 py-2">
+          {{ actionError }}
+        </p>
         <!-- Đang tải -->
         <div v-if="isLoading" class="flex items-center justify-center py-12 text-muted-foreground">
           <Loader2 class="h-6 w-6 animate-spin mr-2" />
@@ -188,6 +222,7 @@ function formatDate(dateStr?: string | null) {
               size="sm"
               class="h-8 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg p-2"
               :title="t('tasks.archivedTasksDialog.deletePermanently')"
+              :aria-label="t('tasks.archivedTasksDialog.deletePermanently')"
               :disabled="deleteMutation.isPending.value"
               @click="handleDelete(task.id)"
             >

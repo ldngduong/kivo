@@ -22,10 +22,10 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <div class="rounded-lg bg-neutral-50 dark:bg-muted/10 border border-border/40 p-4 shadow-2xs space-y-4">
+  <div class="rounded-xl bg-card border border-border/50 p-4 sm:p-5 shadow-2xs space-y-4">
     <!-- Header -->
-    <div class="flex items-center justify-between pb-3 border-b border-border/30">
-      <div>
+    <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-border/30">
+      <div class="min-w-0 flex-1">
         <h3 class="text-xs sm:text-sm font-semibold text-foreground">
           {{ title }}
         </h3>
@@ -55,7 +55,7 @@ const { t } = useI18n()
     </div>
 
     <!-- Footer Actions -->
-    <div class="pt-3 border-t border-border/30 flex items-center justify-between">
+    <div class="pt-3 border-t border-border/30 flex flex-wrap items-center justify-between gap-2">
       <Button
         v-if="source === 'user'"
         type="button"

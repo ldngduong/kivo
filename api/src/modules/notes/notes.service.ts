@@ -13,7 +13,10 @@ import type {
   UpdateNoteDto,
 } from './dto/note.dto.js';
 import { toNoteResponse, type NoteResponseDto } from './dto/note.response.js';
-import { NotesRepository } from './notes.repository.js';
+import {
+  NoteVersionConflictError,
+  NotesRepository,
+} from './notes.repository.js';
 
 @Injectable()
 export class NotesService {
@@ -84,13 +87,17 @@ export class NotesService {
       throw notFound('Note not found');
     }
 
-    if (
-      dto.expectedUpdatedAt &&
-      existing.updatedAt.toISOString() !== dto.expectedUpdatedAt
-    ) {
-      throw conflict(
-        'This note was modified in another session. Reload to view the latest version.',
-      );
+    let expectedDate: Date | undefined;
+    if (dto.expectedUpdatedAt) {
+      expectedDate = new Date(dto.expectedUpdatedAt);
+      if (
+        Number.isNaN(expectedDate.getTime()) ||
+        existing.updatedAt.toISOString() !== dto.expectedUpdatedAt
+      ) {
+        throw conflict(
+          'This note was modified in another session. Reload to view the latest version.',
+        );
+      }
     }
 
     const taskIds =
@@ -99,14 +106,25 @@ export class NotesService {
       dto.bookmarkIds !== undefined ? [...new Set(dto.bookmarkIds)] : undefined;
     await this.assertLinksExist(workspaceId, taskIds ?? [], bookmarkIds ?? []);
 
-    const updated = await this.notesRepository.update(workspaceId, id, {
-      title: dto.title !== undefined ? cleanText(dto.title, 200) : undefined,
-      content: dto.content,
-      isPinned: dto.isPinned,
-      tags: dto.tags !== undefined ? normalizeTags(dto.tags) : undefined,
-      taskIds,
-      bookmarkIds,
-    });
+    let updated;
+    try {
+      updated = await this.notesRepository.update(workspaceId, id, {
+        title: dto.title !== undefined ? cleanText(dto.title, 200) : undefined,
+        content: dto.content,
+        isPinned: dto.isPinned,
+        tags: dto.tags !== undefined ? normalizeTags(dto.tags) : undefined,
+        taskIds,
+        bookmarkIds,
+        expectedUpdatedAt: expectedDate,
+      });
+    } catch (err) {
+      if (err instanceof NoteVersionConflictError) {
+        throw conflict(
+          'This note was modified in another session. Reload to view the latest version.',
+        );
+      }
+      throw err;
+    }
     if (!updated) {
       throw notFound('Note not found');
     }

@@ -78,7 +78,7 @@ export class NotificationChannelsService {
       const address = (dto.email ?? user.email).trim().toLowerCase();
       if (address !== user.email.trim().toLowerCase()) {
         throw badRequest(
-          'Email notifications can only target the Google-verified address of the owner',
+          'Email notifications can only target the registered email address of the owner',
           undefined,
           ErrorCode.ChannelNotVerified,
         );

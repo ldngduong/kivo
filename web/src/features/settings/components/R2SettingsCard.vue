@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import ProviderCardShell from './ProviderCardShell.vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import {
   clearR2Settings,
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const isSaving = ref(false)
 const isClearing = ref(false)
@@ -50,7 +52,7 @@ async function handleSave() {
     if (accessKeyId.value.trim()) payload.accessKeyId = accessKeyId.value.trim()
     if (secretAccessKey.value.trim()) payload.secretAccessKey = secretAccessKey.value.trim()
     if (bucket.value.trim()) payload.bucket = bucket.value.trim()
-    if (publicBaseUrl.value.trim()) payload.publicBaseUrl = publicBaseUrl.value.trim()
+    payload.publicBaseUrl = publicBaseUrl.value.trim()
 
     const updated = await updateR2Settings(payload)
     accountId.value = ''
@@ -66,7 +68,13 @@ async function handleSave() {
 }
 
 async function handleClear() {
-  if (!confirm(t('settings.r2.confirmRestore'))) return
+  const confirmed = await confirm({
+    title: t('settings.r2.title'),
+    description: t('settings.r2.confirmRestore'),
+    confirmLabel: t('common.confirm'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
   try {
     isClearing.value = true
     const updated = await clearR2Settings()

@@ -1,14 +1,18 @@
 import { z } from 'zod'
 
-export const loginSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .min(1, 'Email không được để trống')
-    .email('Địa chỉ email không đúng định dạng'),
-  password: z
-    .string()
-    .min(1, 'Mật khẩu không được để trống'),
-})
+type TranslateFn = (key: string) => string
+
+export function createLoginSchema(t: TranslateFn) {
+  return z.object({
+    email: z
+      .string()
+      .trim()
+      .min(1, t('validation.emailRequired'))
+      .email(t('validation.emailInvalid')),
+    password: z.string().min(1, t('validation.passwordRequired')),
+  })
+}
+
+export const loginSchema = createLoginSchema((key) => key)
 
 export type LoginFormValues = z.infer<typeof loginSchema>

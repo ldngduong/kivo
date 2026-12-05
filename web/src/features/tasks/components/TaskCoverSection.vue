@@ -42,12 +42,12 @@ onClickOutside(coverRef, () => {
     <div v-if="localCoverUrl" class="space-y-2">
       <div
         class="relative group/cover overflow-hidden rounded-lg border-2 border-primary/40 bg-muted/20 cursor-pointer shadow-xs"
-        title="Nhấn để xem trước ảnh"
+        :title="t('tasks.checklist.viewImage')"
         @click="emit('preview', localCoverUrl)"
       >
         <img
           :src="localCoverUrl"
-          alt="Preview ảnh bìa"
+          :alt="t('tasks.form.coverLabel')"
           class="w-full h-32 sm:h-40 md:h-auto md:aspect-video object-cover"
         />
         <div class="absolute inset-0 bg-black/30 opacity-0 group-hover/cover:opacity-100 transition-opacity flex items-center justify-center text-white">
@@ -89,7 +89,7 @@ onClickOutside(coverRef, () => {
       >
         <img
           :src="resolveImageUrl(imageUrl)"
-          alt="Task Cover"
+          :alt="t('tasks.form.coverLabel')"
           class="w-full h-32 sm:h-40 md:h-auto md:aspect-video object-cover transition-transform duration-300 group-hover/cover:scale-102"
         />
 
@@ -97,7 +97,7 @@ onClickOutside(coverRef, () => {
         <div
           class="absolute inset-0 bg-black/50 backdrop-blur-[2px] transition-all duration-200 flex items-center justify-center gap-2.5 p-3"
           :class="showMobileActions ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none sm:group-hover/cover:opacity-100 sm:group-hover/cover:pointer-events-auto'"
-          @click.self="showMobileActions = false"
+          @click.self.stop="showMobileActions = false"
         >
           <!-- Nút 1: Xem ảnh phóng to (Mắt) -->
           <button
@@ -126,6 +126,7 @@ onClickOutside(coverRef, () => {
             type="button"
             class="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 hover:bg-destructive text-white transition-colors cursor-pointer shadow-xs"
             :title="t('tasks.form.removeCover')"
+            :aria-label="t('tasks.form.removeCover')"
             @click.stop="emit('removeCover')"
           >
             <Trash2 class="h-3.5 w-3.5" />
