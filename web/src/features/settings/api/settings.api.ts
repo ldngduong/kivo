@@ -9,6 +9,7 @@ export interface ProviderStatus {
 export interface R2ProviderStatus extends ProviderStatus {
   bucket: string | null
   accountIdHint: string | null
+  accessKeyIdHint: string | null
   publicBaseUrl: string | null
 }
 
@@ -16,10 +17,26 @@ export interface FirecrawlProviderStatus extends ProviderStatus {
   apiUrl: string | null
 }
 
+export interface AiProviderStatus extends ProviderStatus {
+  enabled: boolean
+  provider: string | null
+  baseUrl: string | null
+  model: string | null
+}
+
 export interface ProviderSettingsResponse {
   email: ProviderStatus & { from: string | null; notificationEmail: string | null }
   r2: R2ProviderStatus
   firecrawl: FirecrawlProviderStatus
+  ai?: AiProviderStatus
+}
+
+export interface UpdateAiInput {
+  provider?: 'openai' | 'anthropic' | 'ollama' | 'openai-compatible'
+  apiKey?: string
+  baseUrl?: string
+  model?: string
+  enabled?: boolean
 }
 
 export interface UpdateR2Input {
@@ -72,7 +89,7 @@ export async function updateEmailSettings(email: UpdateEmailInput): Promise<Prov
   return data
 }
 
-export async function clearProviderSettings(provider: 'email' | 'r2' | 'firecrawl'): Promise<ProviderSettingsResponse> {
+export async function clearProviderSettings(provider: 'email' | 'r2' | 'firecrawl' | 'ai'): Promise<ProviderSettingsResponse> {
   const { data } = await http.delete<ProviderSettingsResponse>(`/settings/providers/${provider}`)
   return data
 }
@@ -85,8 +102,17 @@ export async function clearFirecrawlSettings(): Promise<ProviderSettingsResponse
   return clearProviderSettings('firecrawl')
 }
 
+export async function clearAiSettings(): Promise<ProviderSettingsResponse> {
+  return clearProviderSettings('ai')
+}
+
 export async function updateFirecrawlSettings(firecrawl: UpdateFirecrawlInput): Promise<ProviderSettingsResponse> {
   const { data } = await http.put<ProviderSettingsResponse>('/settings/providers', { firecrawl })
+  return data
+}
+
+export async function updateAiSettings(ai: UpdateAiInput): Promise<ProviderSettingsResponse> {
+  const { data } = await http.put<ProviderSettingsResponse>('/settings/providers', { ai })
   return data
 }
 
@@ -100,8 +126,22 @@ export async function testFirecrawl(url?: string): Promise<ProviderTestResponse>
   return data
 }
 
-export async function getReminders(params?: { status?: string; limit?: number }): Promise<{ items: ReminderItem[]; total: number }> {
-  const { data } = await http.get<{ items: ReminderItem[]; total: number }>('/reminders', { params })
+export interface RemindersListResponse {
+  data: ReminderItem[]
+  meta: {
+    page: number
+    limit: number
+    total: number
+    totalPages: number
+  }
+}
+
+export async function getReminders(params?: {
+  status?: string
+  page?: number
+  limit?: number
+}): Promise<RemindersListResponse> {
+  const { data } = await http.get<RemindersListResponse>('/reminders', { params })
   return data
 }
 

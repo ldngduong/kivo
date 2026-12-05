@@ -24,6 +24,9 @@ export interface CreateReminderInput {
   targetId: string | null;
   scheduledAt: Date;
   timezone: string;
+  recurrenceRule?: string | null;
+  recurrenceEndAt?: Date | null;
+  parentReminderId?: string | null;
 }
 
 const deliveryInclude = {
@@ -82,6 +85,9 @@ export class RemindersRepository {
         targetId: input.targetId,
         scheduledAt: input.scheduledAt,
         timezone: input.timezone,
+        recurrenceRule: input.recurrenceRule ?? null,
+        recurrenceEndAt: input.recurrenceEndAt ?? null,
+        parentReminderId: input.parentReminderId ?? null,
         status: 'PENDING',
       },
     });
@@ -96,14 +102,12 @@ export class RemindersRepository {
       timezone?: string;
       status?: ReminderStatusValue;
       lastError?: string | null;
+      recurrenceRule?: string | null;
+      recurrenceEndAt?: Date | null;
     },
   ): Promise<Reminder | null> {
-    const existing = await this.findById(workspaceId, id);
-    if (!existing) {
-      return null;
-    }
-    return this.prisma.reminder.update({
-      where: { id },
+    const result = await this.prisma.reminder.updateMany({
+      where: { id, workspaceId, status: 'PENDING' },
       data: {
         ...(data.title !== undefined ? { title: data.title } : {}),
         ...(data.scheduledAt !== undefined
@@ -112,8 +116,18 @@ export class RemindersRepository {
         ...(data.timezone !== undefined ? { timezone: data.timezone } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.lastError !== undefined ? { lastError: data.lastError } : {}),
+        ...(data.recurrenceRule !== undefined
+          ? { recurrenceRule: data.recurrenceRule }
+          : {}),
+        ...(data.recurrenceEndAt !== undefined
+          ? { recurrenceEndAt: data.recurrenceEndAt }
+          : {}),
       },
     });
+    if (result.count === 0) {
+      return null;
+    }
+    return this.findById(workspaceId, id);
   }
 
   async cancel(workspaceId: string, id: string): Promise<boolean> {
@@ -126,13 +140,68 @@ export class RemindersRepository {
 
   // ---------------------------------------------------------------- delivery
 
-  findForDelivery(
-    reminderId: string,
-  ): Promise<(Reminder & { workspace: { ownerId: string } }) | null> {
+  findForDelivery(reminderId: string): Promise<
+    | (Reminder & {
+        workspace: {
+          ownerId: string;
+          owner: { preferredLocale: string };
+        };
+      })
+    | null
+  > {
     return this.prisma.reminder.findUnique({
       where: { id: reminderId },
-      include: { workspace: { select: { ownerId: true } } },
+      include: {
+        workspace: {
+          select: {
+            ownerId: true,
+            owner: { select: { preferredLocale: true } },
+          },
+        },
+      },
     });
+  }
+
+  async findTargetContext(
+    workspaceId: string,
+    targetType: string,
+    targetId: string | null | undefined,
+  ): Promise<{
+    priority?: string;
+    dueAt?: string | null;
+    checklistProgress?: string | null;
+    bookmarkUrl?: string | null;
+  } | null> {
+    if (!targetId) {
+      return null;
+    }
+    if (targetType === 'TASK') {
+      const task = await this.prisma.task.findFirst({
+        where: { id: targetId, workspaceId },
+        select: {
+          priority: true,
+          dueAt: true,
+          checklist: { select: { completed: true } },
+        },
+      });
+      if (!task) return null;
+      const total = task.checklist.length;
+      const done = task.checklist.filter((item) => item.completed).length;
+      return {
+        priority: task.priority,
+        dueAt: task.dueAt?.toISOString() ?? null,
+        checklistProgress: total > 0 ? `${done}/${total}` : null,
+      };
+    }
+    if (targetType === 'BOOKMARK') {
+      const bookmark = await this.prisma.bookmark.findFirst({
+        where: { id: targetId, workspaceId },
+        select: { url: true },
+      });
+      if (!bookmark) return null;
+      return { bookmarkUrl: bookmark.url };
+    }
+    return null;
   }
 
   /** Atomically claims a due reminder; only one worker can win. */
@@ -244,10 +313,15 @@ export class RemindersRepository {
 
   // ------------------------------------------------------------- reconciling
 
-  findPendingDue(until: Date, limit: number): Promise<Reminder[]> {
+  findPendingDue(
+    until: Date,
+    limit: number,
+    cursorId?: string,
+  ): Promise<Reminder[]> {
     return this.prisma.reminder.findMany({
       where: { status: 'PENDING', scheduledAt: { lte: until } },
-      orderBy: { scheduledAt: 'asc' },
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
       take: limit,
     });
   }

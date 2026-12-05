@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import {
   AppException,
   badRequest,
@@ -16,11 +16,16 @@ import {
   localDateTimeToUtc,
   zonedParts,
 } from '../../common/utils/time-zone.js';
+import {
+  computeSnoozePresetUtc,
+  normalizeRecurrenceRule,
+} from '../../common/utils/recurrence.js';
 import { BookmarksService } from '../bookmarks/bookmarks.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { RemindersQueue } from '../../jobs/reminders.queue.js';
 import type { CreateReminderDto } from './dto/create-reminder.dto.js';
 import type { UpdateReminderDto } from './dto/update-reminder.dto.js';
+import type { SnoozeReminderDto } from './dto/snooze-reminder.dto.js';
 import type { ListRemindersQueryDto } from './dto/list-reminders-query.dto.js';
 import {
   toReminderResponse,
@@ -37,6 +42,7 @@ import {
   type ReminderTargetTypeValue,
 } from './reminder.constants.js';
 import { RemindersRepository } from './reminders.repository.js';
+import { RealtimeEventsService } from '../events/realtime-events.service.js';
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -49,6 +55,7 @@ export class RemindersService {
     private readonly remindersQueue: RemindersQueue,
     private readonly tasksService: TasksService,
     private readonly bookmarksService: BookmarksService,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {}
 
   async list(
@@ -92,6 +99,13 @@ export class RemindersService {
       dto.targetId,
     );
 
+    const recurrenceRule = dto.recurrenceRule
+      ? normalizeRecurrenceRule(dto.recurrenceRule)
+      : null;
+    const recurrenceEndAt = dto.recurrenceEndAt
+      ? new Date(dto.recurrenceEndAt)
+      : null;
+
     const reminder = await this.remindersRepository.create({
       workspaceId,
       title: dto.title,
@@ -99,9 +113,16 @@ export class RemindersService {
       targetId,
       scheduledAt,
       timezone: dto.timezone,
+      recurrenceRule,
+      recurrenceEndAt,
     });
 
     await this.scheduleSafely(reminder.id, reminder.scheduledAt);
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'reminder',
+      id: reminder.id,
+      action: 'created',
+    });
     return toReminderResponse(reminder);
   }
 
@@ -144,17 +165,115 @@ export class RemindersService {
       assertSchedulable(scheduledAt);
     }
 
+    const recurrenceRule =
+      dto.recurrenceRule === undefined
+        ? undefined
+        : dto.recurrenceRule
+          ? normalizeRecurrenceRule(dto.recurrenceRule)
+          : null;
+    const recurrenceEndAt =
+      dto.recurrenceEndAt === undefined
+        ? undefined
+        : dto.recurrenceEndAt
+          ? new Date(dto.recurrenceEndAt)
+          : null;
+
     const updated = await this.remindersRepository.update(workspaceId, id, {
       title: dto.title,
       scheduledAt,
       timezone: dto.timezone,
+      recurrenceRule,
+      recurrenceEndAt,
     });
     if (!updated) {
-      throw notFound('Reminder not found');
+      throw conflict(
+        'Only pending reminders can be edited. Create a new one instead.',
+      );
+    }
+
+    if (
+      wantsReschedule &&
+      updated.scheduledAt.getTime() !== reminder.scheduledAt.getTime()
+    ) {
+      await this.remindersQueue
+        .cancel(reminder.id, reminder.scheduledAt)
+        .catch(() => undefined);
     }
 
     await this.scheduleSafely(updated.id, updated.scheduledAt);
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'reminder',
+      id: updated.id,
+      action: 'updated',
+    });
     return toReminderResponse(updated);
+  }
+
+  async snooze(
+    workspaceId: string,
+    id: string,
+    dto: SnoozeReminderDto,
+  ): Promise<ReminderResponseDto> {
+    const reminder = await this.remindersRepository.findById(workspaceId, id);
+    if (!reminder) {
+      throw notFound('Reminder not found');
+    }
+    if (reminder.status === 'CANCELLED' || reminder.status === 'PROCESSING') {
+      throw conflict('This reminder cannot be snoozed in its current state');
+    }
+
+    const timeZone = dto.timezone || reminder.timezone || 'UTC';
+    if (!isValidTimeZone(timeZone)) {
+      throw badRequest(
+        `"${timeZone}" is not a valid IANA timezone`,
+        [{ field: 'timezone', message: 'unknown timezone' }],
+        ErrorCode.TimezoneInvalid,
+      );
+    }
+
+    let nextScheduledAt: Date;
+    if (dto.preset === 'custom') {
+      if (!dto.scheduledAtLocal) {
+        throw badRequest('scheduledAtLocal is required when preset is custom', [
+          { field: 'scheduledAtLocal', message: 'required for custom snooze' },
+        ]);
+      }
+      nextScheduledAt = resolveScheduledAt(dto.scheduledAtLocal, timeZone);
+    } else {
+      nextScheduledAt = computeSnoozePresetUtc(
+        dto.preset,
+        new Date(),
+        timeZone,
+      );
+    }
+    assertSchedulable(nextScheduledAt);
+
+    if (reminder.status === 'PENDING') {
+      const updated = await this.remindersRepository.update(workspaceId, id, {
+        scheduledAt: nextScheduledAt,
+        timezone: timeZone,
+      });
+      if (!updated) {
+        throw conflict('The reminder is already being delivered');
+      }
+      await this.remindersQueue
+        .cancel(reminder.id, reminder.scheduledAt)
+        .catch(() => undefined);
+      await this.scheduleSafely(updated.id, updated.scheduledAt);
+      return toReminderResponse(updated);
+    }
+
+    // SENT or FAILED: create a fresh pending reminder for the snoozed instant.
+    const snoozed = await this.remindersRepository.create({
+      workspaceId,
+      title: reminder.title,
+      targetType: reminder.targetType as ReminderTargetTypeValue,
+      targetId: reminder.targetId,
+      scheduledAt: nextScheduledAt,
+      timezone: timeZone,
+    });
+    await this.scheduleSafely(snoozed.id, snoozed.scheduledAt);
+    return toReminderResponse(snoozed);
   }
 
   /** Cancelling is a soft delete: the row and its delivery history survive. */
@@ -179,6 +298,14 @@ export class RemindersService {
       }
       throw conflict('The reminder is already being delivered');
     }
+    await this.remindersQueue
+      .cancel(reminder.id, reminder.scheduledAt)
+      .catch(() => undefined);
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'reminder',
+      id,
+      action: 'deleted',
+    });
   }
 
   async listDeliveries(
@@ -278,10 +405,28 @@ export function resolveScheduledAt(
 
   const [datePart, timePart] = scheduledAtLocal.split('T');
   const [year, month, day] = datePart.split('-').map(Number);
-  const [hour, minute, second] = timePart.split(':').map(Number);
+  const [hour, minute, rawSecond] = timePart.split(':').map(Number);
+  const second = rawSecond ?? 0;
+
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    throw badRequest('That local date/time is out of range', [
+      { field: 'scheduledAtLocal', message: 'invalid local date/time' },
+    ]);
+  }
 
   const instant = localDateTimeToUtc(
-    { year, month, day, hour, minute, second: second ?? 0 },
+    { year, month, day, hour, minute, second },
     timezone,
   );
 

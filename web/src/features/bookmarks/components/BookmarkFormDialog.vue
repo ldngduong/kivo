@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Loader2, X, Plus, Sparkles, AlertCircle, Check } from 'lucide-vue-next'
 import {
@@ -54,12 +54,23 @@ const extractSuccess = ref(false)
 const lastExtractedUrl = ref('')
 const extractedImageUrl = ref<string | null>(null)
 const extractedFaviconUrl = ref<string | null>(null)
+let extractSeq = 0
+let extractSuccessTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearExtractTimer() {
+  if (extractSuccessTimer !== null) {
+    clearTimeout(extractSuccessTimer)
+    extractSuccessTimer = null
+  }
+}
 
 const isEditMode = computed(() => Boolean(props.bookmarkToEdit))
 
 watch(
   () => props.open,
   (isOpen) => {
+    extractSeq += 1
+    clearExtractTimer()
     if (isOpen) {
       if (props.bookmarkToEdit) {
         url.value = props.bookmarkToEdit.url || ''
@@ -85,10 +96,17 @@ watch(
       extractError.value = ''
       extractSuccess.value = false
       isExtracting.value = false
+    } else {
+      isExtracting.value = false
     }
   },
   { immediate: true },
 )
+
+onUnmounted(() => {
+  extractSeq += 1
+  clearExtractTimer()
+})
 
 function addTag() {
   const val = tagInput.value.trim().toLowerCase().replace(/^#/, '')
@@ -138,10 +156,13 @@ async function handleExtract(force = false) {
   urlError.value = ''
   extractError.value = ''
   extractSuccess.value = false
+  clearExtractTimer()
   isExtracting.value = true
+  const seq = ++extractSeq
 
   try {
     const res = await extractBookmarkMetadata(trimmedUrl)
+    if (seq !== extractSeq) return
     if (res.success) {
       if (res.title) {
         title.value = res.title
@@ -149,28 +170,28 @@ async function handleExtract(force = false) {
       if (res.description) {
         description.value = res.description
       }
-      if (res.imageUrl) {
-        extractedImageUrl.value = res.imageUrl
-      }
-      if (res.faviconUrl) {
-        extractedFaviconUrl.value = res.faviconUrl
-      }
+      extractedImageUrl.value = res.imageUrl || null
+      extractedFaviconUrl.value = res.faviconUrl || null
       lastExtractedUrl.value = trimmedUrl
       extractSuccess.value = true
-      setTimeout(() => {
+      extractSuccessTimer = setTimeout(() => {
         extractSuccess.value = false
+        extractSuccessTimer = null
       }, 3000)
     } else {
       extractError.value =
         res.error || t('bookmarks.form.extractErrorNotice')
     }
   } catch (err: any) {
+    if (seq !== extractSeq) return
     extractError.value =
       err?.response?.data?.message ||
       err?.message ||
       t('bookmarks.form.extractErrorNotice')
   } finally {
-    isExtracting.value = false
+    if (seq === extractSeq) {
+      isExtracting.value = false
+    }
   }
 }
 
@@ -213,8 +234,10 @@ function handleSubmit() {
   if (isEditMode.value) {
     emit('submit', {
       url: trimmedUrl,
-      title: title.value.trim() || undefined,
-      description: description.value.trim() || undefined,
+      title: title.value.trim() || null,
+      description: description.value.trim() || null,
+      imageUrl: extractedImageUrl.value,
+      faviconUrl: extractedFaviconUrl.value,
       collectionId: selectedCol,
       tags: tags.value,
     } as UpdateBookmarkInput)
@@ -223,6 +246,8 @@ function handleSubmit() {
       url: trimmedUrl,
       title: title.value.trim() || undefined,
       description: description.value.trim() || undefined,
+      imageUrl: extractedImageUrl.value || undefined,
+      faviconUrl: extractedFaviconUrl.value || undefined,
       collectionId: selectedCol || undefined,
       tags: tags.value.length ? tags.value : undefined,
     } as CreateBookmarkInput)
@@ -232,7 +257,7 @@ function handleSubmit() {
 
 <template>
   <Dialog :open="open" @update:open="(val) => emit('update:open', val)">
-    <DialogContent class="sm:max-w-[480px] rounded-lg">
+    <DialogContent class="sm:max-w-[480px] max-h-[90dvh] overflow-y-auto rounded-lg">
       <DialogHeader>
         <DialogTitle class="text-sm font-semibold">
           {{ isEditMode ? t('bookmarks.form.editTitle') : t('bookmarks.form.createTitle') }}

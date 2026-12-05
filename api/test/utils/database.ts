@@ -2,6 +2,15 @@ import type { PrismaService } from '../../src/infrastructure/database/prisma.ser
 import type { RedisService } from '../../src/infrastructure/redis/redis.service.js';
 
 const TABLES = [
+  'Embedding',
+  'PersonalAccessToken',
+  'Attachment',
+  'InboxItem',
+  'NoteBookmark',
+  'TaskNote',
+  'NoteTag',
+  'Note',
+  'BookmarkSnapshot',
   'NotificationDelivery',
   'NotificationChannel',
   'Reminder',
@@ -17,6 +26,7 @@ const TABLES = [
   'BoardColumn',
   'Board',
   'Workspace',
+  'UserProviderSettings',
   'User',
 ] as const;
 

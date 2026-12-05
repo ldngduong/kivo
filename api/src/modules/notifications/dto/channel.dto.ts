@@ -1,6 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsIn, IsOptional, IsString, Matches } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+} from 'class-validator';
 
 export const CHANNEL_TYPES = ['TELEGRAM', 'EMAIL'] as const;
 export type ChannelTypeValue = (typeof CHANNEL_TYPES)[number];
@@ -29,7 +36,7 @@ export class CreateNotificationChannelDto {
   @ApiPropertyOptional({
     example: 'owner@example.com',
     description:
-      'EMAIL channels may only target the Google-verified address of the owner; omit to use it.',
+      'EMAIL channels target the account address of the owner; omit to use it.',
   })
   @IsOptional()
   @Transform(trim)
@@ -40,6 +47,7 @@ export class CreateNotificationChannelDto {
 export class UpdateNotificationChannelDto {
   @ApiPropertyOptional({ description: 'Enable or pause delivery' })
   @IsOptional()
+  @IsBoolean()
   enabled?: boolean;
 
   @ApiPropertyOptional({

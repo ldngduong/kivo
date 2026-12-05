@@ -22,6 +22,9 @@ export class CurrentUserDto {
   @ApiProperty({ example: 'Asia/Bangkok' })
   timezone!: string;
 
+  @ApiProperty({ enum: ['vi', 'en'], example: 'vi' })
+  preferredLocale!: string;
+
   @ApiProperty({ type: CurrentUserWorkspaceDto })
   workspace!: CurrentUserWorkspaceDto;
 
@@ -39,6 +42,7 @@ export function toCurrentUser(user: UserWithWorkspace): CurrentUserDto {
     email: user.email,
     displayName: user.displayName,
     timezone: user.timezone,
+    preferredLocale: user.preferredLocale ?? 'vi',
     workspace: {
       id: primaryWorkspace.id,
       name: primaryWorkspace.name,

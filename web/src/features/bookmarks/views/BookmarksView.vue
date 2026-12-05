@@ -11,6 +11,8 @@ import {
   List,
   FolderKanban,
   Bookmark as BookmarkIcon,
+  Star,
+  BookOpen,
   X,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -19,9 +21,16 @@ import PaginationBar from '@/components/common/PaginationBar.vue'
 import BookmarkCard from '../components/BookmarkCard.vue'
 import BookmarkListItem from '../components/BookmarkListItem.vue'
 import BookmarkFormDialog from '../components/BookmarkFormDialog.vue'
+import BookmarkReaderDialog from '../components/BookmarkReaderDialog.vue'
 import CollectionDialog from '../components/CollectionDialog.vue'
+import ReminderFormDialog from '@/features/reminders/components/ReminderFormDialog.vue'
 import { getBookmark } from '../api/bookmarks.api'
-import { useBookmarks, useBookmarkCollections } from '../queries/bookmark.queries'
+import { useWorkspaceStore } from '@/stores/workspace.store'
+import {
+  useBookmarks,
+  useBookmarkCollections,
+  useBookmarkTags,
+} from '../queries/bookmark.queries'
 import {
   useCreateBookmark,
   useUpdateBookmark,
@@ -31,16 +40,32 @@ import {
   useUpdateCollection,
   useDeleteCollection,
 } from '../mutations/bookmark.mutations'
+import { useBoards } from '@/features/tasks/queries/task.queries'
+import { useCreateTask } from '@/features/tasks/mutations/task.mutations'
+import { useCreateReminder } from '@/features/reminders/mutations/reminder.mutations'
 import type {
   BookmarkDto,
   BookmarksQueryParams,
   CreateBookmarkInput,
   UpdateBookmarkInput,
 } from '../types/bookmark.types'
+import type { CreateReminderInput, UpdateReminderInput } from '@/features/reminders/types/reminder.types'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const workspaceStore = useWorkspaceStore()
+
+// Deep-link workspace switch
+watch(
+  () => route.query.workspaceId,
+  (wsId) => {
+    if (typeof wsId === 'string' && wsId && wsId !== workspaceStore.currentWorkspaceId) {
+      workspaceStore.switchWorkspace(wsId)
+    }
+  },
+  { immediate: true },
+)
 
 // Chế độ xem: Grid / List
 const activeView = ref<'grid' | 'list'>('grid')
@@ -53,10 +78,15 @@ const page = ref(1)
 // Bộ lọc Collection: 'all' | 'uncategorized' | <collectionId>
 const selectedCollection = ref<string>('all')
 
-// Bộ lọc Tag
+// Bộ lọc Tag & Read/Favorite
 const selectedTag = ref<string | null>(null)
+const filterUnreadOnly = ref(false)
+const filterFavoritesOnly = ref(false)
 
-watch([debouncedSearch, selectedCollection, selectedTag], () => {
+const isReaderOpen = ref(false)
+const readerBookmark = ref<BookmarkDto | null>(null)
+
+watch([debouncedSearch, selectedCollection, selectedTag, filterUnreadOnly, filterFavoritesOnly], () => {
   page.value = 1
 })
 
@@ -65,9 +95,28 @@ const isBookmarkFormOpen = ref(false)
 const isCollectionDialogOpen = ref(false)
 const bookmarkToEdit = ref<BookmarkDto | null>(null)
 
-// Lấy danh sách Collections
+// Lấy danh sách Collections & Tags
 const { data: collectionsData, isLoading: isCollectionsLoading } = useBookmarkCollections()
 const collections = computed(() => collectionsData.value || [])
+const { data: tagsData } = useBookmarkTags()
+const allTags = computed(() => tagsData.value || [])
+const { data: boardsData } = useBoards()
+const createTaskMutation = useCreateTask()
+const createReminderMutation = useCreateReminder()
+const isReminderDialogOpen = ref(false)
+const reminderTargetBookmark = ref<BookmarkDto | null>(null)
+
+watch(
+  () => workspaceStore.currentWorkspaceId,
+  () => {
+    selectedCollection.value = 'all'
+    selectedTag.value = null
+    page.value = 1
+    isBookmarkFormOpen.value = false
+    isCollectionDialogOpen.value = false
+    bookmarkToEdit.value = null
+  },
+)
 
 // Query params cho API Bookmarks
 const queryParams = computed<BookmarksQueryParams>(() => {
@@ -77,37 +126,44 @@ const queryParams = computed<BookmarksQueryParams>(() => {
     limit: 100,
   }
 
-  // Nếu chọn collection cụ thể (không phải 'all' và không phải 'uncategorized')
-  if (selectedCollection.value && selectedCollection.value !== 'all' && selectedCollection.value !== 'uncategorized') {
+  if (selectedCollection.value === 'uncategorized') {
+    params.uncategorized = true
+  } else if (selectedCollection.value && selectedCollection.value !== 'all') {
     params.collectionId = selectedCollection.value
   }
 
   if (selectedTag.value) {
     params.tag = selectedTag.value
   }
+  if (filterUnreadOnly.value) {
+    params.isRead = false
+  }
+  if (filterFavoritesOnly.value) {
+    params.isFavorite = true
+  }
 
   return params
 })
 
+// Query gọn (limit=1) lấy tổng số bookmark toàn workspace để đếm badge 'Tất cả' và 'Chưa phân loại' chính xác
+const summaryParams = ref<BookmarksQueryParams>({ page: 1, limit: 1 })
+const { data: summaryResponse } = useBookmarks(summaryParams)
+
 // Lấy danh sách Bookmarks từ server
 const { data: bookmarksResponse, isLoading: isBookmarksLoading } = useBookmarks(queryParams)
 const bookmarksMeta = computed(() => bookmarksResponse.value?.meta)
+const bookmarks = computed(() => bookmarksResponse.value?.data || [])
 
-// Lọc bookmarks (xử lý thêm trường hợp 'uncategorized' ở client để chính xác nhất)
-const bookmarks = computed(() => {
-  const items = bookmarksResponse.value?.data || []
-  if (selectedCollection.value === 'uncategorized') {
-    return items.filter((b) => !b.collectionId)
-  }
-  return items
-})
-
-// Đếm số lượng
-const totalCount = computed(() => bookmarksResponse.value?.meta?.total ?? bookmarks.value.length)
-const uncategorizedCount = computed(() => {
-  const all = bookmarksResponse.value?.data || []
-  return all.filter((b) => !b.collectionId).length
-})
+// Đếm số lượng chính xác theo toàn workspace
+const categorizedCount = computed(() =>
+  collections.value.reduce((sum, c) => sum + c.bookmarkCount, 0),
+)
+const totalCount = computed(
+  () => summaryResponse.value?.meta?.total ?? bookmarksResponse.value?.meta?.total ?? 0,
+)
+const uncategorizedCount = computed(() =>
+  Math.max(0, totalCount.value - categorizedCount.value),
+)
 
 // Mutations
 const createBookmarkMutation = useCreateBookmark()
@@ -155,6 +211,8 @@ watch(
         openEditModal(fetched)
       } catch (err) {
         console.warn('Không thể mở bookmark từ liên kết:', err)
+        const { bookmarkId: _ignored, ...rest } = route.query
+        void router.replace({ query: rest })
       } finally {
         openingBookmarkId.value = null
       }
@@ -213,6 +271,62 @@ async function handleDeleteCollection(id: string) {
 
 function handleSelectTag(tag: string) {
   selectedTag.value = selectedTag.value === tag ? null : tag
+}
+
+function handleOpenReader(bookmark: BookmarkDto) {
+  readerBookmark.value = bookmark
+  isReaderOpen.value = true
+}
+
+async function handleToggleFavorite(bookmark: BookmarkDto) {
+  const updated = await updateBookmarkMutation.mutateAsync({
+    id: bookmark.id,
+    input: { isFavorite: !bookmark.isFavorite },
+  })
+  if (readerBookmark.value?.id === updated.id) {
+    readerBookmark.value = updated
+  }
+}
+
+async function handleToggleRead(bookmark: BookmarkDto) {
+  const updated = await updateBookmarkMutation.mutateAsync({
+    id: bookmark.id,
+    input: { isRead: !bookmark.isRead },
+  })
+  if (readerBookmark.value?.id === updated.id) {
+    readerBookmark.value = updated
+  }
+}
+
+async function handleCreateTaskFromBookmark(bookmark: BookmarkDto) {
+  const board = boardsData.value?.[0]
+  const column = board?.columns?.[0]
+  if (!board || !column) return
+  const created = await createTaskMutation.mutateAsync({
+    boardId: board.id,
+    columnId: column.id,
+    title: bookmark.title || bookmark.url,
+    description: bookmark.description || bookmark.url,
+    bookmarkIds: [bookmark.id],
+  })
+  void router.push(`/tasks?taskId=${encodeURIComponent(created.id)}`)
+}
+
+function handleOpenBookmarkReminder(bookmark: BookmarkDto) {
+  reminderTargetBookmark.value = bookmark
+  isReminderDialogOpen.value = true
+}
+
+async function handleCreateBookmarkReminder(
+  payload: CreateReminderInput | UpdateReminderInput,
+  callbacks: { onSuccess: () => void; onError: (err: unknown) => void },
+) {
+  try {
+    await createReminderMutation.mutateAsync(payload as CreateReminderInput)
+    callbacks.onSuccess()
+  } catch (err) {
+    callbacks.onError(err)
+  }
 }
 </script>
 
@@ -294,7 +408,7 @@ function handleSelectTag(tag: string) {
       >
         <span>{{ t('bookmarks.all') }}</span>
         <span
-          class="text-[10px] rounded-full px-1.5 py-0.2"
+          class="text-[10px] rounded-full px-1.5 py-0.5"
           :class="selectedCollection === 'all' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-background/80 text-muted-foreground'"
         >
           {{ totalCount }}
@@ -313,7 +427,7 @@ function handleSelectTag(tag: string) {
         <span>{{ t('bookmarks.uncategorized') }}</span>
         <span
           v-if="uncategorizedCount > 0"
-          class="text-[10px] rounded-full px-1.5 py-0.2"
+          class="text-[10px] rounded-full px-1.5 py-0.5"
           :class="selectedCollection === 'uncategorized' ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-background/80 text-muted-foreground'"
         >
           {{ uncategorizedCount }}
@@ -333,11 +447,35 @@ function handleSelectTag(tag: string) {
       >
         <span>{{ col.name }}</span>
         <span
-          class="text-[10px] rounded-full px-1.5 py-0.2"
+          class="text-[10px] rounded-full px-1.5 py-0.5"
           :class="selectedCollection === col.id ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-background/80 text-muted-foreground'"
         >
           {{ col.bookmarkCount }}
         </span>
+      </button>
+
+      <!-- Nút lọc Unread & Favorites -->
+      <button
+        type="button"
+        class="px-2.5 py-1 rounded-md text-xs font-medium transition-all shrink-0 cursor-pointer flex items-center gap-1.5"
+        :class="filterUnreadOnly
+          ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/40 font-semibold'
+          : 'bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/30'"
+        @click="filterUnreadOnly = !filterUnreadOnly"
+      >
+        <BookOpen class="h-3 w-3" />
+        <span>{{ t('bookmarks.reader.unreadOnly') }}</span>
+      </button>
+      <button
+        type="button"
+        class="px-2.5 py-1 rounded-md text-xs font-medium transition-all shrink-0 cursor-pointer flex items-center gap-1.5"
+        :class="filterFavoritesOnly
+          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/40 font-semibold'
+          : 'bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground border border-border/30'"
+        @click="filterFavoritesOnly = !filterFavoritesOnly"
+      >
+        <Star class="h-3 w-3" :class="filterFavoritesOnly ? 'fill-amber-400 text-amber-400' : ''" />
+        <span>{{ t('bookmarks.reader.favoritesOnly') }}</span>
       </button>
 
       <!-- Badge lọc tag đang kích hoạt nếu có -->
@@ -354,6 +492,25 @@ function handleSelectTag(tag: string) {
           <X class="h-3 w-3" />
         </button>
       </div>
+    </div>
+
+    <!-- Thanh lọc nhanh theo toàn bộ Tags của workspace -->
+    <div v-if="allTags.length > 0" class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px] scrollbar-none">
+      <button
+        v-for="tagItem in allTags.slice(0, 25)"
+        :key="tagItem.id"
+        type="button"
+        class="px-2 py-0.5 rounded-md transition-colors shrink-0 cursor-pointer flex items-center gap-1"
+        :class="
+          selectedTag === tagItem.name
+            ? 'bg-sky-500/20 text-sky-600 dark:text-sky-400 font-semibold'
+            : 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground'
+        "
+        @click="handleSelectTag(tagItem.name)"
+      >
+        <span>#{{ tagItem.name }}</span>
+        <span class="text-[10px] opacity-70">{{ tagItem.bookmarkCount }}</span>
+      </button>
     </div>
 
     <!-- Vùng hiển thị Nội dung chính -->
@@ -404,6 +561,11 @@ function handleSelectTag(tag: string) {
           @edit="openEditModal"
           @delete="handleDeleteBookmark"
           @refresh="handleRefreshPreview"
+          @open-reader="handleOpenReader"
+          @toggle-favorite="handleToggleFavorite"
+          @toggle-read="handleToggleRead"
+          @create-task="handleCreateTaskFromBookmark"
+          @add-reminder="handleOpenBookmarkReminder"
           @select-tag="handleSelectTag"
           @select-collection="(id: string) => (selectedCollection = id)"
         />
@@ -422,6 +584,11 @@ function handleSelectTag(tag: string) {
           @edit="openEditModal"
           @delete="handleDeleteBookmark"
           @refresh="handleRefreshPreview"
+          @open-reader="handleOpenReader"
+          @toggle-favorite="handleToggleFavorite"
+          @toggle-read="handleToggleRead"
+          @create-task="handleCreateTaskFromBookmark"
+          @add-reminder="handleOpenBookmarkReminder"
           @select-tag="handleSelectTag"
           @select-collection="(id: string) => (selectedCollection = id)"
         />
@@ -456,6 +623,30 @@ function handleSelectTag(tag: string) {
       @create="handleCreateCollection"
       @update="handleUpdateCollection"
       @delete="handleDeleteCollection"
+    />
+
+    <!-- Dialog Reader Mode -->
+    <BookmarkReaderDialog
+      v-model:open="isReaderOpen"
+      :bookmark="readerBookmark"
+      @toggle-favorite="handleToggleFavorite"
+      @toggle-read="handleToggleRead"
+    />
+
+    <!-- Dialog tạo nhắc hẹn cho Bookmark -->
+    <ReminderFormDialog
+      v-model:open="isReminderDialogOpen"
+      :preset-target="
+        reminderTargetBookmark
+          ? {
+              targetType: 'BOOKMARK',
+              targetId: reminderTargetBookmark.id,
+              title: reminderTargetBookmark.title || reminderTargetBookmark.url,
+            }
+          : null
+      "
+      :is-submitting="createReminderMutation.isPending.value"
+      @submit="handleCreateBookmarkReminder"
     />
   </div>
 </template>

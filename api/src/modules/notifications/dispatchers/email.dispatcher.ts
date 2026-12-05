@@ -21,34 +21,77 @@ export class EmailDispatcher {
     address: string,
     notification: ReminderNotification,
   ): Promise<void> {
+    const locale: 'vi' | 'en' = notification.locale === 'en' ? 'en' : 'vi';
+    const isEn = locale === 'en';
     const due = formatInZone(notification.scheduledAt, notification.timezone);
     const baseUrl = this.config.frontendBaseUrl.replace(/\/+$/, '');
-    let appUrl = `${baseUrl}/tasks`;
-    let targetLabel = 'Công việc (Task)';
+    const wsParam = notification.workspaceId
+      ? `workspaceId=${encodeURIComponent(notification.workspaceId)}`
+      : '';
+    let appUrl = wsParam
+      ? `${baseUrl}/reminders?${wsParam}`
+      : `${baseUrl}/reminders`;
+    let targetLabel = isEn ? 'Standalone reminder' : 'Nhắc hẹn riêng';
 
     if (notification.targetType === 'TASK' && notification.targetId) {
-      appUrl = `${baseUrl}/tasks?taskId=${encodeURIComponent(notification.targetId)}`;
-      targetLabel = 'Công việc (Task)';
-    } else if (notification.targetType === 'BOOKMARK' && notification.targetId) {
-      appUrl = `${baseUrl}/bookmarks?bookmarkId=${encodeURIComponent(notification.targetId)}`;
-      targetLabel = 'Dấu trang (Bookmark)';
-    } else if (notification.targetType === 'STANDALONE') {
-      targetLabel = 'Nhắc hẹn riêng (Standalone)';
+      const query = [
+        wsParam,
+        `taskId=${encodeURIComponent(notification.targetId)}`,
+      ]
+        .filter(Boolean)
+        .join('&');
+      appUrl = `${baseUrl}/tasks?${query}`;
+      targetLabel = isEn ? 'Task' : 'Công việc (Task)';
+    } else if (
+      notification.targetType === 'BOOKMARK' &&
+      notification.targetId
+    ) {
+      const query = [
+        wsParam,
+        `bookmarkId=${encodeURIComponent(notification.targetId)}`,
+      ]
+        .filter(Boolean)
+        .join('&');
+      appUrl = `${baseUrl}/bookmarks?${query}`;
+      targetLabel = isEn ? 'Bookmark' : 'Dấu trang (Bookmark)';
+    }
+
+    const extraMetaRows: Array<{ label: string; value: string }> = [];
+    if (notification.targetMeta?.priority) {
+      extraMetaRows.push({
+        label: isEn ? 'Priority:' : 'Độ ưu tiên:',
+        value: notification.targetMeta.priority,
+      });
+    }
+    if (notification.targetMeta?.checklistProgress) {
+      extraMetaRows.push({
+        label: isEn ? 'Checklist:' : 'Tiến độ:',
+        value: notification.targetMeta.checklistProgress,
+      });
+    }
+    if (notification.targetMeta?.bookmarkUrl) {
+      extraMetaRows.push({
+        label: 'URL:',
+        value: notification.targetMeta.bookmarkUrl,
+      });
     }
 
     const lines = [
-      `Nhắc nhở: ${notification.title}`,
+      `${isEn ? 'Reminder' : 'Nhắc nhở'}: ${notification.title}`,
       notification.body,
-      `Hạn chót: ${due} (${notification.timezone})`,
-      `Mở trên Kivo: ${appUrl}`,
+      `${isEn ? 'Scheduled' : 'Thời hạn'}: ${due} (${notification.timezone})`,
+      ...extraMetaRows.map((row) => `${row.label} ${row.value}`),
+      `${isEn ? 'Open in Kivo' : 'Mở trên Kivo'}: ${appUrl}`,
     ].filter((line) => line.length > 0);
 
     const html = this.renderReminderTemplate({
+      locale,
       title: notification.title,
       body: notification.body,
       due,
       timezone: notification.timezone,
       targetLabel,
+      extraMetaRows,
       appUrl,
       recipientAddress: address,
     });
@@ -56,7 +99,9 @@ export class EmailDispatcher {
     await this.email.send(
       {
         to: address,
-        subject: `[Kivo] Nhắc nhở: ${notification.title}`,
+        subject: isEn
+          ? `[Kivo] Reminder: ${notification.title}`
+          : `[Kivo] Nhắc nhở: ${notification.title}`,
         text: lines.join('\n\n'),
         html,
       },
@@ -88,27 +133,43 @@ export class EmailDispatcher {
   }
 
   private renderReminderTemplate(data: {
+    locale: 'vi' | 'en';
     title: string;
     body: string;
     due: string;
     timezone: string;
     targetLabel: string;
+    extraMetaRows: Array<{ label: string; value: string }>;
     appUrl: string;
     recipientAddress: string;
   }): string {
+    const isEn = data.locale === 'en';
     const escapedTitle = escapeHtml(data.title);
     const escapedBody = escapeHtml(data.body);
     const escapedDue = escapeHtml(data.due);
     const escapedTz = escapeHtml(data.timezone);
     const escapedTarget = escapeHtml(data.targetLabel);
     const escapedAppUrl = escapeHtml(data.appUrl);
+    const extraHtml = data.extraMetaRows
+      .map(
+        (row) => `
+                      <tr>
+                        <td style="padding: 5px 0; font-size: 13px; color: #64748b;">
+                          <strong>${escapeHtml(row.label)}</strong>
+                        </td>
+                        <td style="padding: 5px 0; font-size: 13px; font-weight: 600; color: #0f172a; word-break: break-all;">
+                          ${escapeHtml(row.value)}
+                        </td>
+                      </tr>`,
+      )
+      .join('');
 
     return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${data.locale}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nhắc nhở công việc - Kivo</title>
+  <title>${isEn ? 'Reminder - Kivo' : 'Nhắc nhở công việc - Kivo'}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
@@ -158,7 +219,7 @@ export class EmailDispatcher {
                     <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0">
                       <tr>
                         <td style="padding: 5px 0; font-size: 13px; color: #64748b; width: 110px;">
-                          <strong>Thời hạn:</strong>
+                          <strong>${isEn ? 'Scheduled:' : 'Thời hạn:'}</strong>
                         </td>
                         <td style="padding: 5px 0; font-size: 13px; font-weight: 600; color: #0f172a;">
                           ${escapedDue} <span style="font-weight: 400; color: #64748b;">(${escapedTz})</span>
@@ -166,18 +227,18 @@ export class EmailDispatcher {
                       </tr>
                       <tr>
                         <td style="padding: 5px 0; font-size: 13px; color: #64748b;">
-                          <strong>Mục tiêu:</strong>
+                          <strong>${isEn ? 'Target:' : 'Mục tiêu:'}</strong>
                         </td>
                         <td style="padding: 5px 0; font-size: 13px; font-weight: 600; color: #0f172a;">
                           ${escapedTarget}
                         </td>
-                      </tr>
+                      </tr>${extraHtml}
                       <tr>
                         <td style="padding: 5px 0; font-size: 13px; color: #64748b;">
-                          <strong>Trạng thái:</strong>
+                          <strong>${isEn ? 'Status:' : 'Trạng thái:'}</strong>
                         </td>
                         <td style="padding: 5px 0; font-size: 13px; font-weight: 600; color: #d97706;">
-                          Đến hạn cần xử lý
+                          ${isEn ? 'Due now' : 'Đến hạn cần xử lý'}
                         </td>
                       </tr>
                     </table>
@@ -190,14 +251,14 @@ export class EmailDispatcher {
                 <tr>
                   <td align="center" style="padding-bottom: 18px;">
                     <a href="${escapedAppUrl}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 10px; font-weight: 600; font-size: 14px; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);">
-                      Mở công việc trên Kivo &rarr;
+                      ${isEn ? 'Open in Kivo' : 'Mở trên Kivo'} &rarr;
                     </a>
                   </td>
                 </tr>
                 <tr>
                   <td align="center">
                     <p style="margin: 0; font-size: 11px; color: #94a3b8; line-height: 1.5;">
-                      Hoặc truy cập trực tiếp qua liên kết: <br>
+                      ${isEn ? 'Or open directly:' : 'Hoặc truy cập trực tiếp qua liên kết:'} <br>
                       <a href="${escapedAppUrl}" target="_blank" style="color: #3b82f6; text-decoration: underline; word-break: break-all;">
                         ${escapedAppUrl}
                       </a>

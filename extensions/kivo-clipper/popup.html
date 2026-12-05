@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kivo Clipper</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 14px;
+        font-size: 13px;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0 0 10px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      label {
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        margin: 8px 0 4px;
+        opacity: 0.8;
+      }
+      input,
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 9px;
+        border-radius: 6px;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+        font-size: 12px;
+        background: transparent;
+        color: inherit;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      button {
+        flex: 1;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      button.primary {
+        background: #2563eb;
+        color: #fff;
+        border-color: #2563eb;
+      }
+      button.link {
+        flex: 0;
+        padding: 2px 6px;
+        font-size: 11px;
+        background: transparent;
+      }
+      #status {
+        margin-top: 10px;
+        font-size: 12px;
+        min-height: 16px;
+      }
+      .ok {
+        color: #16a34a;
+      }
+      .err {
+        color: #dc2626;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>
+      <span>kivo. clipper</span>
+      <button id="toggleConfig" class="link" type="button">Settings</button>
+    </h1>
+
+    <div id="configPanel" class="hidden">
+      <label for="apiUrl">Kivo API Base URL</label>
+      <input id="apiUrl" type="url" placeholder="https://kivo-api.example.com/api/v1" />
+
+      <label for="pat">Personal Access Token (capture scope)</label>
+      <input id="pat" type="password" placeholder="kivo_..." />
+
+      <div class="row">
+        <button id="saveConfig" class="primary" type="button">Save Settings</button>
+      </div>
+    </div>
+
+    <div id="clipPanel">
+      <label for="title">Title</label>
+      <input id="title" type="text" />
+
+      <label for="url">URL</label>
+      <input id="url" type="url" />
+
+      <label for="tags">Tags (comma-separated)</label>
+      <input id="tags" type="text" placeholder="reading, reference" />
+
+      <label for="note">Note (optional)</label>
+      <textarea id="note" rows="2" placeholder="Optional note or thought..."></textarea>
+
+      <div class="row">
+        <button id="clipBookmark" class="primary" type="button">Save Bookmark</button>
+        <button id="clipInbox" type="button">Send to Inbox</button>
+      </div>
+    </div>
+
+    <div id="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

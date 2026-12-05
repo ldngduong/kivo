@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsOptional,
   IsString,
   IsUUID,
@@ -70,4 +71,16 @@ export class UpdateBookmarkDto {
   @IsString({ each: true })
   @MaxLength(32, { each: true })
   tags?: string[];
+
+  @ApiPropertyOptional({ description: 'Whether the bookmark has been read' })
+  @IsOptional()
+  @IsBoolean()
+  isRead?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Whether the bookmark is starred/favorite',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isFavorite?: boolean;
 }

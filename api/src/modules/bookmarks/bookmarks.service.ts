@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import {
   badRequest,
   conflict,
@@ -32,9 +32,12 @@ import {
   toCollectionResponse,
 } from './dto/collection.response.js';
 import { ExtractMetadataResponseDto } from './dto/extract-metadata.dto.js';
+import type { BookmarkReaderResponseDto } from './dto/bookmark-reader.response.js';
 import { FirecrawlService } from '../../infrastructure/firecrawl/firecrawl.service.js';
 import { ProviderConfigService } from '../settings/provider-config.service.js';
 import { BookmarkMetadataFetcher } from './metadata/metadata-fetcher.service.js';
+import { buildSnapshotFromMarkdown } from './metadata/article-extractor.js';
+import { RealtimeEventsService } from '../events/realtime-events.service.js';
 
 const MAX_TAG_LENGTH = 32;
 const MAX_TAGS = 20;
@@ -49,6 +52,7 @@ export class BookmarksService {
     private readonly firecrawl: FirecrawlService,
     private readonly providers: ProviderConfigService,
     private readonly fetcher: BookmarkMetadataFetcher,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {}
 
   async list(
@@ -149,37 +153,56 @@ export class BookmarksService {
   async create(
     workspaceId: string,
     dto: CreateBookmarkDto,
+    userId?: string,
   ): Promise<BookmarkResponseDto> {
     const url = normalizeHttpUrl(dto.url);
     const tags = normalizeTags(dto.tags ?? []);
+
+    if (dto.collectionId) {
+      const collection = await this.bookmarksRepository.findCollection(
+        workspaceId,
+        dto.collectionId,
+      );
+      if (!collection) {
+        throw notFound('Collection not found');
+      }
+    }
+
+    const imageUrl =
+      dto.imageUrl !== undefined ? sanitizeOptionalHttpUrl(dto.imageUrl) : null;
+    const faviconUrl =
+      dto.faviconUrl !== undefined
+        ? sanitizeOptionalHttpUrl(dto.faviconUrl)
+        : null;
+
     const hasManualMetadata =
       (dto.title !== undefined && dto.title !== '') ||
-      (dto.description !== undefined && dto.description !== '');
+      (dto.description !== undefined && dto.description !== '') ||
+      imageUrl !== null ||
+      faviconUrl !== null;
 
     const bookmark = await this.bookmarksRepository.create(workspaceId, {
       url,
       title: dto.title ? cleanText(dto.title, 300) : null,
       description: dto.description ? cleanText(dto.description, 1_000) : null,
+      imageUrl,
+      faviconUrl,
       collectionId: dto.collectionId ?? null,
+      previewStatus: hasManualMetadata ? 'MANUAL' : 'PENDING',
       tags,
     });
     if (!bookmark) {
       throw notFound('Bookmark not found');
     }
 
-    if (hasManualMetadata) {
-      // The owner supplied the metadata: never let extraction overwrite it.
-      const marked = await this.bookmarksRepository.update(
-        workspaceId,
-        bookmark.id,
-        {
-          previewStatus: 'MANUAL',
-        },
-      );
-      return toBookmarkResponse(marked ?? bookmark);
+    if (!hasManualMetadata) {
+      await this.enqueuePreview(workspaceId, bookmark.id, url, userId);
     }
-
-    await this.enqueuePreview(workspaceId, bookmark.id, url);
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'bookmark',
+      id: bookmark.id,
+      action: 'created',
+    });
     return toBookmarkResponse(bookmark);
   }
 
@@ -187,10 +210,21 @@ export class BookmarksService {
     workspaceId: string,
     id: string,
     dto: UpdateBookmarkDto,
+    userId?: string,
   ): Promise<BookmarkResponseDto> {
     const existing = await this.bookmarksRepository.findById(workspaceId, id);
     if (!existing) {
       throw notFound('Bookmark not found');
+    }
+
+    if (dto.collectionId) {
+      const collection = await this.bookmarksRepository.findCollection(
+        workspaceId,
+        dto.collectionId,
+      );
+      if (!collection) {
+        throw notFound('Collection not found');
+      }
     }
 
     const url = dto.url !== undefined ? normalizeHttpUrl(dto.url) : undefined;
@@ -202,7 +236,8 @@ export class BookmarksService {
       dto.imageUrl !== undefined ||
       dto.faviconUrl !== undefined;
 
-    const previewStatus = urlChanged
+    const shouldRequeuePreview = urlChanged && !manualEdit;
+    const previewStatus = shouldRequeuePreview
       ? ('PENDING' as const)
       : manualEdit
         ? ('MANUAL' as const)
@@ -211,38 +246,53 @@ export class BookmarksService {
     const bookmark = await this.bookmarksRepository.update(workspaceId, id, {
       url,
       title:
-        dto.title === undefined
-          ? undefined
-          : dto.title
+        dto.title !== undefined
+          ? dto.title
             ? cleanText(dto.title, 300)
-            : null,
+            : null
+          : shouldRequeuePreview
+            ? null
+            : undefined,
       description:
-        dto.description === undefined
-          ? undefined
-          : dto.description
+        dto.description !== undefined
+          ? dto.description
             ? cleanText(dto.description, 1_000)
-            : null,
+            : null
+          : shouldRequeuePreview
+            ? null
+            : undefined,
       imageUrl:
-        dto.imageUrl === undefined
-          ? undefined
-          : sanitizeOptionalHttpUrl(dto.imageUrl),
+        dto.imageUrl !== undefined
+          ? sanitizeOptionalHttpUrl(dto.imageUrl)
+          : shouldRequeuePreview
+            ? null
+            : undefined,
       faviconUrl:
-        dto.faviconUrl === undefined
-          ? undefined
-          : sanitizeOptionalHttpUrl(dto.faviconUrl),
+        dto.faviconUrl !== undefined
+          ? sanitizeOptionalHttpUrl(dto.faviconUrl)
+          : shouldRequeuePreview
+            ? null
+            : undefined,
       collectionId: dto.collectionId,
       previewStatus,
       ...(urlChanged ? { previewError: null } : {}),
+      isRead: dto.isRead,
+      isFavorite: dto.isFavorite,
       tags: dto.tags === undefined ? undefined : normalizeTags(dto.tags),
     });
     if (!bookmark) {
       throw notFound('Bookmark not found');
     }
 
-    if (urlChanged) {
-      await this.enqueuePreview(workspaceId, id, url);
+    if (shouldRequeuePreview && url) {
+      await this.enqueuePreview(workspaceId, id, url, userId);
     }
 
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'bookmark',
+      id: bookmark.id,
+      action: 'updated',
+    });
     return toBookmarkResponse(bookmark);
   }
 
@@ -251,20 +301,99 @@ export class BookmarksService {
     if (!deleted) {
       throw notFound('Bookmark not found');
     }
+    void this.realtimeEvents?.publishForWorkspace(workspaceId, {
+      entity: 'bookmark',
+      id,
+      action: 'deleted',
+    });
   }
 
   /** Re-queues extraction; the response is 202 with the reset bookmark. */
   async refreshPreview(
     workspaceId: string,
     id: string,
+    userId?: string,
   ): Promise<BookmarkResponseDto> {
     const bookmark = await this.bookmarksRepository.findById(workspaceId, id);
     if (!bookmark) {
       throw notFound('Bookmark not found');
     }
     await this.bookmarksRepository.markPreviewPending(workspaceId, id);
-    await this.enqueuePreview(workspaceId, id, bookmark.url);
+    await this.enqueuePreview(workspaceId, id, bookmark.url, userId);
     return this.get(workspaceId, id);
+  }
+
+  async getReader(
+    workspaceId: string,
+    id: string,
+  ): Promise<BookmarkReaderResponseDto> {
+    const row = await this.bookmarksRepository.findReaderSnapshot(
+      workspaceId,
+      id,
+    );
+    if (!row) {
+      throw notFound('Bookmark not found');
+    }
+    return {
+      bookmarkId: row.id,
+      title: row.title,
+      url: row.url,
+      markdownContent: row.snapshot?.markdownContent ?? null,
+      contentText: row.snapshot?.contentText ?? null,
+      wordCount: row.snapshot?.wordCount ?? null,
+      readingMinutes: row.snapshot?.readingMinutes ?? null,
+      capturedAt: row.snapshot?.capturedAt.toISOString() ?? null,
+      aiSummary: row.aiSummary ?? null,
+    };
+  }
+
+  async captureSnapshot(
+    workspaceId: string,
+    id: string,
+    userId: string,
+    locale: SupportedLocale = 'vi',
+  ): Promise<BookmarkReaderResponseDto> {
+    const bookmark = await this.bookmarksRepository.findById(workspaceId, id);
+    if (!bookmark) {
+      throw notFound('Bookmark not found');
+    }
+
+    let snapshot = null;
+    const credentials = await this.providers.getFirecrawl(userId);
+    if (credentials) {
+      try {
+        const scraped = await this.firecrawl.scrape(
+          bookmark.url,
+          credentials,
+          locale,
+        );
+        if (scraped.markdown) {
+          snapshot = buildSnapshotFromMarkdown(scraped.markdown);
+        }
+      } catch (err) {
+        this.logger.debug(
+          `Firecrawl snapshot failed for bookmark ${id}: ${describeError(err)}`,
+        );
+      }
+    }
+
+    if (!snapshot) {
+      try {
+        const fetched = await this.fetcher.fetch(bookmark.url);
+        snapshot = fetched.snapshot;
+      } catch (err) {
+        throw badRequest(
+          `Could not capture readable content from this URL: ${describeError(err)}`,
+        );
+      }
+    }
+
+    if (!snapshot) {
+      throw badRequest('No readable article text could be extracted from URL');
+    }
+
+    await this.bookmarksRepository.upsertSnapshot(id, snapshot);
+    return this.getReader(workspaceId, id);
   }
 
   /** Used by tasks when linking bookmarks; unknown ids are a client error. */
@@ -352,20 +481,47 @@ export class BookmarksService {
     }
   }
 
+  async listTags(workspaceId: string): Promise<
+    Array<{
+      id: string;
+      name: string;
+      color: string | null;
+      bookmarkCount: number;
+    }>
+  > {
+    const tags = await this.bookmarksRepository.listTags(workspaceId);
+    return tags.map((tag) => ({
+      id: tag.id,
+      name: tag.name,
+      color: tag.color,
+      bookmarkCount: tag._count.bookmarks,
+    }));
+  }
+
   // ------------------------------------------------------------------ helpers
 
   private async enqueuePreview(
     workspaceId: string,
     bookmarkId: string,
     url: string,
+    userId?: string,
   ): Promise<void> {
     try {
-      await this.metadataQueue.enqueue({ workspaceId, bookmarkId, url });
+      await this.metadataQueue.enqueue({
+        workspaceId,
+        bookmarkId,
+        url,
+        userId,
+      });
     } catch (error) {
-      // The bookmark is saved; the preview can be retried from the UI.
+      // The bookmark is saved; mark FAILED so it never hangs in PENDING forever.
+      const reason = describeError(error);
       this.logger.warn(
-        `Could not queue preview for bookmark ${bookmarkId}: ${describeError(error)}`,
+        `Could not queue preview for bookmark ${bookmarkId}: ${reason}`,
       );
+      await this.bookmarksRepository
+        .markPreviewFailed(workspaceId, bookmarkId, url, reason)
+        .catch(() => undefined);
     }
   }
 }
@@ -424,7 +580,7 @@ function normalizeTags(tags: readonly string[]): string[] {
       continue;
     }
     seen.add(key);
-    normalized.push(name);
+    normalized.push(key);
     if (normalized.length >= MAX_TAGS) {
       break;
     }

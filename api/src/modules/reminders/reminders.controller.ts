@@ -26,6 +26,7 @@ import type { PaginatedResult } from '../../common/utils/pagination.js';
 import { RemindersService } from './reminders.service.js';
 import { CreateReminderDto } from './dto/create-reminder.dto.js';
 import { UpdateReminderDto } from './dto/update-reminder.dto.js';
+import { SnoozeReminderDto } from './dto/snooze-reminder.dto.js';
 import { ListRemindersQueryDto } from './dto/list-reminders-query.dto.js';
 import { ReminderResponseDto } from './dto/reminder.response.js';
 import { DeliveryResponseDto } from './dto/delivery.response.js';
@@ -97,5 +98,22 @@ export class RemindersController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<DeliveryResponseDto[]> {
     return this.remindersService.listDeliveries(user.workspaceId, id);
+  }
+
+  @Post(':id/snooze')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Snooze a reminder',
+    description:
+      'Reschedules a pending reminder or creates a new snoozed occurrence for a sent/failed reminder.',
+  })
+  @ApiOkResponse({ type: ReminderResponseDto })
+  snooze(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SnoozeReminderDto,
+  ): Promise<ReminderResponseDto> {
+    return this.remindersService.snooze(user.workspaceId, id, body);
   }
 }

@@ -7,12 +7,11 @@ import {
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { RemindersQueue } from '../../jobs/reminders.queue.js';
 import { newId } from '../../common/utils/id.js';
-import {
-  insertAt,
-  runSerializable,
-} from '../../common/utils/transaction.js';
+import { computeNextOccurrenceUtc } from '../../common/utils/recurrence.js';
+import { insertAt, runSerializable } from '../../common/utils/transaction.js';
 import {
   DEFAULT_PAGE_SIZE,
+  type TaskDueFilter,
   type TaskPriorityValue,
   type TaskStatusFilter,
 } from './task.constants.js';
@@ -35,6 +34,8 @@ export interface TaskListFilters {
   columnId?: string;
   labelId?: string;
   status?: TaskStatusFilter;
+  priority?: TaskPriorityValue;
+  due?: TaskDueFilter;
   search?: string;
   archived?: boolean;
   page?: number;
@@ -48,7 +49,10 @@ export interface CreateTaskInput {
   description?: string;
   imageUrl?: string | null;
   priority?: TaskPriorityValue;
+  startAt?: Date | null;
   dueAt?: Date | null;
+  recurrenceRule?: string | null;
+  recurrenceAnchor?: string | null;
   labelIds: string[];
   bookmarkIds: string[];
 }
@@ -58,7 +62,10 @@ export interface UpdateTaskInput {
   description?: string | null;
   imageUrl?: string | null;
   priority?: TaskPriorityValue;
+  startAt?: Date | null;
   dueAt?: Date | null;
+  recurrenceRule?: string | null;
+  recurrenceAnchor?: string | null;
   isCompleted?: boolean;
   columnId?: string;
   labelIds?: string[];
@@ -112,6 +119,7 @@ export class TasksRepository {
     input: CreateTaskInput,
   ): Promise<TaskWithRelations | null> {
     const taskId = newId();
+    let createdAutoReminder: { id: string; scheduledAt: Date } | null = null;
 
     await runSerializable(this.prisma, async (tx) => {
       const column = await tx.boardColumn.findFirst({
@@ -141,7 +149,10 @@ export class TasksRepository {
           description: input.description ?? null,
           imageUrl: input.imageUrl ?? null,
           priority: (input.priority ?? 'MEDIUM') as TaskPriority,
+          startAt: input.startAt ?? null,
           dueAt: input.dueAt ?? null,
+          recurrenceRule: input.recurrenceRule ?? null,
+          recurrenceAnchor: input.recurrenceAnchor ?? null,
           position: (last._max.position ?? -1) + 1,
         },
       });
@@ -159,15 +170,16 @@ export class TasksRepository {
         });
       }
 
-      if (input.dueAt) {
+      if (input.dueAt && input.dueAt.getTime() > Date.now() - 120_000) {
         const workspace = await tx.workspace.findUnique({
           where: { id: workspaceId },
           select: { owner: { select: { timezone: true } } },
         });
-        const timezone = workspace?.owner?.timezone || 'Asia/Ho_Chi_Minh';
+        const timezone = workspace?.owner?.timezone || 'UTC';
+        const reminderId = newId();
         await tx.reminder.create({
           data: {
-            id: newId(),
+            id: reminderId,
             workspaceId,
             title: input.title,
             targetType: 'TASK',
@@ -178,22 +190,13 @@ export class TasksRepository {
             isAutoDue: true,
           },
         });
+        createdAutoReminder = { id: reminderId, scheduledAt: input.dueAt };
       }
     });
 
-    if (input.dueAt && this.remindersQueue) {
+    if (createdAutoReminder && this.remindersQueue) {
       try {
-        const reminder = await this.prisma.reminder.findFirst({
-          where: {
-            targetType: 'TASK',
-            targetId: taskId,
-            status: 'PENDING',
-            isAutoDue: true,
-          },
-        });
-        if (reminder) {
-          await this.remindersQueue.schedule(reminder);
-        }
+        await this.remindersQueue.schedule(createdAutoReminder);
       } catch {
         // non-blocking
       }
@@ -207,7 +210,7 @@ export class TasksRepository {
     taskId: string,
     input: UpdateTaskInput,
   ): Promise<TaskWithRelations | null> {
-    let shouldScheduleReminder = false;
+    let scheduledAutoReminder: { id: string; scheduledAt: Date } | null = null;
 
     await runSerializable(this.prisma, async (tx) => {
       const task = await tx.task.findFirst({
@@ -217,8 +220,13 @@ export class TasksRepository {
           title: true,
           boardId: true,
           columnId: true,
+          column: { select: { isDoneColumn: true } },
           completedAt: true,
+          archivedAt: true,
+          startAt: true,
           dueAt: true,
+          recurrenceRule: true,
+          recurrenceAnchor: true,
         },
       });
       if (!task) {
@@ -238,23 +246,76 @@ export class TasksRepository {
       if (input.priority !== undefined) {
         data.priority = input.priority as TaskPriority;
       }
-      if (input.isCompleted !== undefined) {
-        data.completedAt = input.isCompleted ? new Date() : null;
+      if (input.startAt !== undefined) {
+        data.startAt = input.startAt;
       }
       if (input.dueAt !== undefined) {
         data.dueAt = input.dueAt;
+      }
+      if (input.recurrenceRule !== undefined) {
+        data.recurrenceRule = input.recurrenceRule;
+      }
+      if (input.recurrenceAnchor !== undefined) {
+        data.recurrenceAnchor = input.recurrenceAnchor;
+      }
+
+      let movedColumn = false;
+      let columnDrivenCompletion: boolean | undefined;
+      if (input.columnId !== undefined && input.columnId !== task.columnId) {
+        const column = await tx.boardColumn.findFirst({
+          where: {
+            id: input.columnId,
+            boardId: task.boardId,
+            board: { workspaceId },
+          },
+          select: { id: true, isDoneColumn: true },
+        });
+        if (!column) {
+          throw new ColumnNotInBoardError();
+        }
+        const last = await tx.task.aggregate({
+          where: { columnId: input.columnId, archivedAt: null },
+          _max: { position: true },
+        });
+        data.columnId = input.columnId;
+        data.position = (last._max.position ?? -1) + 1;
+        movedColumn = true;
+        if (input.isCompleted === undefined) {
+          if (column.isDoneColumn && !task.column.isDoneColumn) {
+            columnDrivenCompletion = true;
+          } else if (!column.isDoneColumn && task.column.isDoneColumn) {
+            columnDrivenCompletion = false;
+          }
+        }
+      }
+
+      const explicitOrColumnCompletion =
+        input.isCompleted !== undefined
+          ? input.isCompleted
+          : columnDrivenCompletion;
+      if (explicitOrColumnCompletion !== undefined) {
+        data.completedAt = explicitOrColumnCompletion
+          ? (task.completedAt ?? new Date())
+          : null;
       }
 
       // Sync ONLY auto-generated due-date reminders (`isAutoDue: true`); manual
       // task reminders created by the user stay untouched until task deletion.
       const effectiveCompleted =
-        input.isCompleted !== undefined
-          ? input.isCompleted
+        explicitOrColumnCompletion !== undefined
+          ? explicitOrColumnCompletion
           : task.completedAt !== null;
       const effectiveDueAt =
         input.dueAt !== undefined ? input.dueAt : task.dueAt;
+      const isFutureDue =
+        effectiveDueAt !== null &&
+        effectiveDueAt.getTime() > Date.now() - 120_000;
 
-      if (effectiveCompleted || effectiveDueAt === null) {
+      if (
+        effectiveCompleted ||
+        effectiveDueAt === null ||
+        task.archivedAt !== null
+      ) {
         await tx.reminder.updateMany({
           where: {
             workspaceId,
@@ -265,7 +326,10 @@ export class TasksRepository {
           },
           data: { status: 'CANCELLED', cancelledAt: new Date() },
         });
-      } else if (input.dueAt !== undefined || input.isCompleted === false) {
+      } else if (
+        input.dueAt !== undefined ||
+        explicitOrColumnCompletion === false
+      ) {
         const existing = await tx.reminder.findFirst({
           where: {
             workspaceId,
@@ -276,7 +340,14 @@ export class TasksRepository {
           },
         });
         const title = input.title ?? task.title;
-        if (existing) {
+        if (!isFutureDue) {
+          if (existing) {
+            await tx.reminder.update({
+              where: { id: existing.id },
+              data: { status: 'CANCELLED', cancelledAt: new Date() },
+            });
+          }
+        } else if (existing) {
           await tx.reminder.update({
             where: { id: existing.id },
             data: {
@@ -284,19 +355,20 @@ export class TasksRepository {
               scheduledAt: effectiveDueAt,
             },
           });
-          shouldScheduleReminder = true;
-        } else if (
-          input.dueAt !== undefined ||
-          effectiveDueAt.getTime() > Date.now()
-        ) {
+          scheduledAutoReminder = {
+            id: existing.id,
+            scheduledAt: effectiveDueAt,
+          };
+        } else {
           const workspace = await tx.workspace.findUnique({
             where: { id: workspaceId },
             select: { owner: { select: { timezone: true } } },
           });
           const timezone = workspace?.owner?.timezone || 'UTC';
+          const reminderId = newId();
           await tx.reminder.create({
             data: {
-              id: newId(),
+              id: reminderId,
               workspaceId,
               title,
               targetType: 'TASK',
@@ -307,7 +379,10 @@ export class TasksRepository {
               isAutoDue: true,
             },
           });
-          shouldScheduleReminder = true;
+          scheduledAutoReminder = {
+            id: reminderId,
+            scheduledAt: effectiveDueAt,
+          };
         }
       } else if (input.title !== undefined) {
         await tx.reminder.updateMany({
@@ -320,28 +395,6 @@ export class TasksRepository {
           },
           data: { title: input.title },
         });
-      }
-
-      let movedColumn = false;
-      if (input.columnId !== undefined && input.columnId !== task.columnId) {
-        const column = await tx.boardColumn.findFirst({
-          where: {
-            id: input.columnId,
-            boardId: task.boardId,
-            board: { workspaceId },
-          },
-          select: { id: true },
-        });
-        if (!column) {
-          throw new ColumnNotInBoardError();
-        }
-        const last = await tx.task.aggregate({
-          where: { columnId: input.columnId, archivedAt: null },
-          _max: { position: true },
-        });
-        data.columnId = input.columnId;
-        data.position = (last._max.position ?? -1) + 1;
-        movedColumn = true;
       }
 
       if (Object.keys(data).length > 0) {
@@ -375,21 +428,32 @@ export class TasksRepository {
           });
         }
       }
+
+      const effectiveRule =
+        input.recurrenceRule !== undefined
+          ? input.recurrenceRule
+          : task.recurrenceRule;
+      if (
+        task.completedAt === null &&
+        effectiveCompleted &&
+        task.archivedAt === null &&
+        effectiveRule
+      ) {
+        const spawnedReminder = await this.spawnNextRecurringTask(
+          tx,
+          workspaceId,
+          taskId,
+          (data.completedAt as Date | undefined) ?? new Date(),
+        );
+        if (spawnedReminder) {
+          scheduledAutoReminder = spawnedReminder;
+        }
+      }
     });
 
-    if (shouldScheduleReminder && this.remindersQueue) {
+    if (scheduledAutoReminder && this.remindersQueue) {
       try {
-        const reminder = await this.prisma.reminder.findFirst({
-          where: {
-            targetType: 'TASK',
-            targetId: taskId,
-            status: 'PENDING',
-            isAutoDue: true,
-          },
-        });
-        if (reminder) {
-          await this.remindersQueue.schedule(reminder);
-        }
+        await this.remindersQueue.schedule(scheduledAutoReminder);
       } catch {
         // non-blocking
       }
@@ -410,13 +474,29 @@ export class TasksRepository {
     targetIndex: number,
     anchors?: { afterTaskId?: string; beforeTaskId?: string },
   ): Promise<TaskWithRelations | null> {
+    let scheduledAutoReminder: { id: string; scheduledAt: Date } | null = null;
+
     await runSerializable(this.prisma, async (tx) => {
       const task = await tx.task.findFirst({
         where: { id: taskId, workspaceId },
-        select: { id: true, boardId: true, columnId: true, position: true },
+        select: {
+          id: true,
+          title: true,
+          boardId: true,
+          columnId: true,
+          column: { select: { isDoneColumn: true } },
+          position: true,
+          dueAt: true,
+          completedAt: true,
+          archivedAt: true,
+          recurrenceRule: true,
+        },
       });
       if (!task) {
         throw new TaskNotFoundError();
+      }
+      if (task.archivedAt !== null) {
+        throw new TaskArchivedMoveError();
       }
 
       const targetColumn = await tx.boardColumn.findFirst({
@@ -425,7 +505,7 @@ export class TasksRepository {
           boardId: task.boardId,
           board: { workspaceId },
         },
-        select: { id: true },
+        select: { id: true, isDoneColumn: true },
       });
       if (!targetColumn) {
         throw new ColumnNotInBoardError();
@@ -433,7 +513,7 @@ export class TasksRepository {
 
       const targetTasks = await tx.task.findMany({
         where: { columnId: targetColumnId, workspaceId, archivedAt: null },
-        orderBy: taskOrderBy,
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
         select: { id: true, position: true },
       });
       const targetOrder = resolveTargetOrder(
@@ -450,7 +530,7 @@ export class TasksRepository {
 
       const sourceTasks = await tx.task.findMany({
         where: { columnId: task.columnId, workspaceId, archivedAt: null },
-        orderBy: taskOrderBy,
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
         select: { id: true, position: true },
       });
       const sourceOrder = sourceTasks
@@ -458,12 +538,61 @@ export class TasksRepository {
         .filter((id) => id !== taskId);
 
       const newTargetPos = targetOrder.indexOf(taskId);
+      const updateData: Prisma.TaskUncheckedUpdateInput = {
+        columnId: targetColumnId,
+        position: newTargetPos >= 0 ? newTargetPos : 0,
+      };
+      if (targetColumn.isDoneColumn && !task.column.isDoneColumn) {
+        updateData.completedAt = task.completedAt ?? new Date();
+        await tx.reminder.updateMany({
+          where: {
+            workspaceId,
+            targetType: 'TASK',
+            targetId: taskId,
+            status: 'PENDING',
+            isAutoDue: true,
+          },
+          data: { status: 'CANCELLED', cancelledAt: new Date() },
+        });
+      } else if (!targetColumn.isDoneColumn && task.column.isDoneColumn) {
+        updateData.completedAt = null;
+        if (task.dueAt && task.dueAt.getTime() > Date.now() - 120_000) {
+          const existingAuto = await tx.reminder.findFirst({
+            where: {
+              workspaceId,
+              targetType: 'TASK',
+              targetId: taskId,
+              status: 'PENDING',
+              isAutoDue: true,
+            },
+          });
+          if (!existingAuto) {
+            const workspace = await tx.workspace.findUnique({
+              where: { id: workspaceId },
+              select: { owner: { select: { timezone: true } } },
+            });
+            const reminderId = newId();
+            await tx.reminder.create({
+              data: {
+                id: reminderId,
+                workspaceId,
+                title: task.title,
+                targetType: 'TASK',
+                targetId: taskId,
+                scheduledAt: task.dueAt,
+                timezone: workspace?.owner?.timezone || 'UTC',
+                status: 'PENDING',
+                isAutoDue: true,
+              },
+            });
+            scheduledAutoReminder = { id: reminderId, scheduledAt: task.dueAt };
+          }
+        }
+      }
+
       await tx.task.update({
         where: { id: taskId },
-        data: {
-          columnId: targetColumnId,
-          position: newTargetPos >= 0 ? newTargetPos : 0,
-        },
+        data: updateData,
       });
       await this.applyBatchedPositions(tx, sourceTasks, sourceOrder);
       await this.applyBatchedPositions(
@@ -471,7 +600,32 @@ export class TasksRepository {
         [...targetTasks, { id: taskId, position: newTargetPos }],
         targetOrder,
       );
+
+      if (
+        targetColumn.isDoneColumn &&
+        !task.column.isDoneColumn &&
+        task.completedAt === null &&
+        task.recurrenceRule
+      ) {
+        const spawnedReminder = await this.spawnNextRecurringTask(
+          tx,
+          workspaceId,
+          taskId,
+          (updateData.completedAt as Date | undefined) ?? new Date(),
+        );
+        if (spawnedReminder) {
+          scheduledAutoReminder = spawnedReminder;
+        }
+      }
     });
+
+    if (scheduledAutoReminder && this.remindersQueue) {
+      try {
+        await this.remindersQueue.schedule(scheduledAutoReminder);
+      } catch {
+        // non-blocking
+      }
+    }
 
     return this.findById(workspaceId, taskId);
   }
@@ -491,7 +645,7 @@ export class TasksRepository {
           workspaceId,
           targetType: 'TASK',
           targetId: taskId,
-          status: 'PENDING',
+          status: { in: ['PENDING', 'PROCESSING'] },
         },
         data: { status: 'CANCELLED', cancelledAt: new Date() },
       });
@@ -500,7 +654,10 @@ export class TasksRepository {
     });
   }
 
-  async archive(workspaceId: string, taskId: string): Promise<TaskWithRelations | null> {
+  async archive(
+    workspaceId: string,
+    taskId: string,
+  ): Promise<TaskWithRelations | null> {
     await runSerializable(this.prisma, async (tx) => {
       const task = await tx.task.findFirst({
         where: { id: taskId, workspaceId },
@@ -516,6 +673,16 @@ export class TasksRepository {
         where: { id: taskId },
         data: { archivedAt: new Date() },
       });
+      await tx.reminder.updateMany({
+        where: {
+          workspaceId,
+          targetType: 'TASK',
+          targetId: taskId,
+          status: 'PENDING',
+          isAutoDue: true,
+        },
+        data: { status: 'CANCELLED', cancelledAt: new Date() },
+      });
       await this.reindexColumn(tx, task.columnId, taskId);
     });
 
@@ -525,11 +692,24 @@ export class TasksRepository {
     });
   }
 
-  async restore(workspaceId: string, taskId: string): Promise<TaskWithRelations | null> {
+  async restore(
+    workspaceId: string,
+    taskId: string,
+  ): Promise<TaskWithRelations | null> {
+    let restoredReminder: { id: string; scheduledAt: Date } | null = null;
+
     await runSerializable(this.prisma, async (tx) => {
       const task = await tx.task.findFirst({
         where: { id: taskId, workspaceId },
-        select: { id: true, columnId: true, boardId: true, archivedAt: true },
+        select: {
+          id: true,
+          title: true,
+          columnId: true,
+          boardId: true,
+          archivedAt: true,
+          completedAt: true,
+          dueAt: true,
+        },
       });
       if (!task) {
         throw new TaskNotFoundError();
@@ -559,7 +739,54 @@ export class TasksRepository {
         where: { id: taskId },
         data: { archivedAt: null, columnId, position },
       });
+
+      if (
+        task.dueAt &&
+        !task.completedAt &&
+        task.dueAt.getTime() > Date.now()
+      ) {
+        const existingAuto = await tx.reminder.findFirst({
+          where: {
+            workspaceId,
+            targetType: 'TASK',
+            targetId: taskId,
+            status: 'PENDING',
+            isAutoDue: true,
+          },
+          select: { id: true },
+        });
+        if (!existingAuto) {
+          const workspace = await tx.workspace.findUnique({
+            where: { id: workspaceId },
+            select: { owner: { select: { timezone: true } } },
+          });
+          const timezone = workspace?.owner?.timezone || 'UTC';
+          const reminderId = newId();
+          await tx.reminder.create({
+            data: {
+              id: reminderId,
+              workspaceId,
+              title: task.title,
+              targetType: 'TASK',
+              targetId: taskId,
+              scheduledAt: task.dueAt,
+              timezone,
+              status: 'PENDING',
+              isAutoDue: true,
+            },
+          });
+          restoredReminder = { id: reminderId, scheduledAt: task.dueAt };
+        }
+      }
     });
+
+    if (restoredReminder && this.remindersQueue) {
+      try {
+        await this.remindersQueue.schedule(restoredReminder);
+      } catch {
+        // non-blocking
+      }
+    }
 
     return this.prisma.task.findFirst({
       where: { id: taskId, workspaceId },
@@ -568,6 +795,15 @@ export class TasksRepository {
   }
 
   // ---------------------------------------------------------------- checklist
+
+  findChecklistItem(
+    workspaceId: string,
+    itemId: string,
+  ): Promise<ChecklistItem | null> {
+    return this.prisma.checklistItem.findFirst({
+      where: { id: itemId, task: { workspaceId } },
+    });
+  }
 
   async createChecklistItem(
     workspaceId: string,
@@ -607,6 +843,7 @@ export class TasksRepository {
         },
       });
       await this.applyChecklistPositions(tx, ordered);
+      await this.syncTaskCompletionFromChecklist(tx, workspaceId, taskId);
     });
 
     return this.prisma.checklistItem.findFirst({
@@ -617,7 +854,12 @@ export class TasksRepository {
   async updateChecklistItem(
     workspaceId: string,
     itemId: string,
-    changes: { text?: string; imageUrl?: string | null; completed?: boolean; position?: number },
+    changes: {
+      text?: string;
+      imageUrl?: string | null;
+      completed?: boolean;
+      position?: number;
+    },
   ): Promise<ChecklistItem | null> {
     await runSerializable(this.prisma, async (tx) => {
       const item = await tx.checklistItem.findFirst({
@@ -652,10 +894,17 @@ export class TasksRepository {
         data.position = ordered.indexOf(itemId);
         await tx.checklistItem.update({ where: { id: itemId }, data });
         await this.applyChecklistPositions(tx, ordered);
-        return;
+      } else {
+        await tx.checklistItem.update({ where: { id: itemId }, data });
       }
 
-      await tx.checklistItem.update({ where: { id: itemId }, data });
+      if (changes.completed !== undefined) {
+        await this.syncTaskCompletionFromChecklist(
+          tx,
+          workspaceId,
+          item.taskId,
+        );
+      }
     });
 
     return this.prisma.checklistItem.findFirst({
@@ -685,6 +934,7 @@ export class TasksRepository {
         tx,
         remaining.map((row) => row.id),
       );
+      await this.syncTaskCompletionFromChecklist(tx, workspaceId, item.taskId);
     });
   }
 
@@ -713,6 +963,27 @@ export class TasksRepository {
       where.completedAt = null;
     } else if (filters.status === 'completed') {
       where.completedAt = { not: null };
+    }
+    if (filters.priority) {
+      where.priority = filters.priority as TaskPriority;
+    }
+    if (filters.due) {
+      const now = new Date();
+      if (filters.due === 'overdue') {
+        where.dueAt = { lt: now };
+        where.completedAt = null;
+      } else if (filters.due === 'today') {
+        const start = new Date(now);
+        start.setUTCHours(0, 0, 0, 0);
+        const end = new Date(now);
+        end.setUTCHours(23, 59, 59, 999);
+        where.dueAt = { gte: start, lte: end };
+      } else if (filters.due === 'upcoming') {
+        const weekAhead = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+        where.dueAt = { gte: now, lte: weekAhead };
+      } else if (filters.due === 'none') {
+        where.dueAt = null;
+      }
     }
     const search = filters.search?.trim();
     if (search) {
@@ -761,8 +1032,48 @@ export class TasksRepository {
       updates.map(([id, pos]) => Prisma.sql`(${id}::uuid, ${pos}::int)`),
     );
     await tx.$executeRaw(
-      Prisma.sql`UPDATE "Task" AS t SET "position" = v.pos, "updatedAt" = NOW() FROM (VALUES ${values}) AS v(id, pos) WHERE t."id" = v.id`,
+      Prisma.sql`UPDATE "Task" AS t SET "position" = v.pos, "updatedAt" = (NOW() AT TIME ZONE 'UTC') FROM (VALUES ${values}) AS v(id, pos) WHERE t."id" = v.id`,
     );
+  }
+
+  private async syncTaskCompletionFromChecklist(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    taskId: string,
+  ): Promise<void> {
+    const items = await tx.checklistItem.findMany({
+      where: { taskId },
+      select: { completed: true },
+    });
+    if (items.length === 0) {
+      return;
+    }
+    const allCompleted = items.every((entry) => entry.completed);
+    const task = await tx.task.findUnique({
+      where: { id: taskId },
+      select: { completedAt: true },
+    });
+    if (allCompleted && task?.completedAt === null) {
+      await tx.task.update({
+        where: { id: taskId },
+        data: { completedAt: new Date() },
+      });
+      await tx.reminder.updateMany({
+        where: {
+          workspaceId,
+          targetType: 'TASK',
+          targetId: taskId,
+          status: 'PENDING',
+          isAutoDue: true,
+        },
+        data: { status: 'CANCELLED', cancelledAt: new Date() },
+      });
+    } else if (!allCompleted && task?.completedAt !== null) {
+      await tx.task.update({
+        where: { id: taskId },
+        data: { completedAt: null },
+      });
+    }
   }
 
   private async applyChecklistPositions(
@@ -785,6 +1096,143 @@ export class TasksRepository {
       _max: { position: true },
     });
     return (last._max.position ?? -1) + 1;
+  }
+
+  /**
+   * Spawns the next occurrence of a recurring task atomically inside the
+   * completion transaction. Clears `recurrenceRule` on the finished instance so
+   * toggling completion back and forth never spawns duplicate chains.
+   */
+  private async spawnNextRecurringTask(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    completedTaskId: string,
+    completedAt: Date,
+  ): Promise<{ id: string; scheduledAt: Date } | null> {
+    const full = await tx.task.findFirst({
+      where: { id: completedTaskId, workspaceId },
+      include: {
+        checklist: { orderBy: { position: 'asc' } },
+        labels: { select: { labelId: true } },
+        bookmarks: { select: { bookmarkId: true } },
+        workspace: { select: { owner: { select: { timezone: true } } } },
+      },
+    });
+    if (!full || !full.recurrenceRule) {
+      return null;
+    }
+
+    const timezone = full.workspace.owner?.timezone || 'UTC';
+    const anchor =
+      full.recurrenceAnchor === 'COMPLETION_DATE' || !full.dueAt
+        ? completedAt
+        : full.dueAt;
+    const nextDueAt = computeNextOccurrenceUtc(
+      full.recurrenceRule,
+      anchor,
+      timezone,
+    );
+    if (!nextDueAt) {
+      return null;
+    }
+
+    const nextStartAt =
+      full.startAt && full.dueAt
+        ? new Date(
+            nextDueAt.getTime() -
+              (full.dueAt.getTime() - full.startAt.getTime()),
+          )
+        : null;
+
+    const targetCol =
+      (await tx.boardColumn.findFirst({
+        where: { boardId: full.boardId, isDoneColumn: false },
+        orderBy: { position: 'asc' },
+        select: { id: true },
+      })) ??
+      (await tx.boardColumn.findFirst({
+        where: { boardId: full.boardId },
+        orderBy: { position: 'asc' },
+        select: { id: true },
+      }));
+    const targetColumnId = targetCol?.id ?? full.columnId;
+    const nextPos = await this.nextPosition(tx, targetColumnId);
+    const nextTaskId = newId();
+
+    // Transfer recurrenceRule ownership to the freshly spawned active instance.
+    await tx.task.update({
+      where: { id: completedTaskId },
+      data: { recurrenceRule: null },
+    });
+
+    await tx.task.create({
+      data: {
+        id: nextTaskId,
+        workspaceId,
+        boardId: full.boardId,
+        columnId: targetColumnId,
+        title: full.title,
+        description: full.description,
+        imageUrl: full.imageUrl,
+        priority: full.priority,
+        position: nextPos,
+        startAt: nextStartAt,
+        dueAt: nextDueAt,
+        recurrenceRule: full.recurrenceRule,
+        recurrenceAnchor: full.recurrenceAnchor,
+      },
+    });
+
+    if (full.labels.length > 0) {
+      await tx.taskLabel.createMany({
+        data: full.labels.map((l) => ({
+          taskId: nextTaskId,
+          labelId: l.labelId,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    if (full.bookmarks.length > 0) {
+      await tx.taskBookmark.createMany({
+        data: full.bookmarks.map((b) => ({
+          taskId: nextTaskId,
+          bookmarkId: b.bookmarkId,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    if (full.checklist.length > 0) {
+      await tx.checklistItem.createMany({
+        data: full.checklist.map((item, idx) => ({
+          id: newId(),
+          taskId: nextTaskId,
+          text: item.text,
+          imageUrl: item.imageUrl,
+          completed: false,
+          position: idx,
+        })),
+      });
+    }
+
+    if (nextDueAt.getTime() > Date.now() - 120_000) {
+      const reminderId = newId();
+      await tx.reminder.create({
+        data: {
+          id: reminderId,
+          workspaceId,
+          title: full.title,
+          targetType: 'TASK',
+          targetId: nextTaskId,
+          scheduledAt: nextDueAt,
+          timezone,
+          status: 'PENDING',
+          isAutoDue: true,
+        },
+      });
+      return { id: reminderId, scheduledAt: nextDueAt };
+    }
+
+    return null;
   }
 }
 
@@ -830,5 +1278,12 @@ export class ColumnNotInBoardError extends Error {
   constructor() {
     super('The column does not belong to the given board');
     this.name = 'ColumnNotInBoardError';
+  }
+}
+
+export class TaskArchivedMoveError extends Error {
+  constructor() {
+    super('Cannot move an archived task');
+    this.name = 'TaskArchivedMoveError';
   }
 }

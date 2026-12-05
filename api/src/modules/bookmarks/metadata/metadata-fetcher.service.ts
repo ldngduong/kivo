@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { AppConfigService } from '../../../config/configuration.js';
 import {
+  extractArticleFromHtml,
+  type ExtractedArticleSnapshot,
+} from './article-extractor.js';
+import {
   extractMetadata,
   type ExtractedMetadata,
 } from './metadata-extractor.js';
@@ -11,6 +15,7 @@ const USER_AGENT =
 
 export interface FetchedMetadata extends ExtractedMetadata {
   finalUrl: string;
+  snapshot: ExtractedArticleSnapshot | null;
 }
 
 /**
@@ -33,7 +38,8 @@ export class BookmarkMetadataFetcher {
   async fetch(url: string): Promise<FetchedMetadata> {
     const page = await fetchHtml(url, this.options);
     const metadata = extractMetadata(page.html, page.finalUrl);
-    return { ...metadata, finalUrl: page.finalUrl };
+    const snapshot = extractArticleFromHtml(page.html, page.finalUrl);
+    return { ...metadata, finalUrl: page.finalUrl, snapshot };
   }
 }
 

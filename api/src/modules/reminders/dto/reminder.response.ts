@@ -41,6 +41,15 @@ export class ReminderResponseDto {
   @ApiProperty({ format: 'date-time', nullable: true })
   cancelledAt!: string | null;
 
+  @ApiProperty({ nullable: true, example: 'FREQ=WEEKLY;BYDAY=MO' })
+  recurrenceRule!: string | null;
+
+  @ApiProperty({ format: 'date-time', nullable: true })
+  recurrenceEndAt!: string | null;
+
+  @ApiProperty({ format: 'uuid', nullable: true })
+  parentReminderId!: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 
@@ -60,6 +69,9 @@ export function toReminderResponse(reminder: Reminder): ReminderResponseDto {
     lastError: reminder.lastError,
     sentAt: reminder.sentAt?.toISOString() ?? null,
     cancelledAt: reminder.cancelledAt?.toISOString() ?? null,
+    recurrenceRule: reminder.recurrenceRule ?? null,
+    recurrenceEndAt: reminder.recurrenceEndAt?.toISOString() ?? null,
+    parentReminderId: reminder.parentReminderId ?? null,
     createdAt: reminder.createdAt.toISOString(),
     updatedAt: reminder.updatedAt.toISOString(),
   };

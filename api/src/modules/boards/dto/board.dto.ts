@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -75,6 +76,14 @@ export class CreateColumnDto {
   @IsInt()
   @Min(0)
   position?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Marks tasks moved into this column as completed automatically',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDoneColumn?: boolean;
 }
 
 export class UpdateColumnDto {
@@ -92,4 +101,12 @@ export class UpdateColumnDto {
   @IsInt()
   @Min(0)
   position?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Marks tasks moved into this column as completed automatically',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDoneColumn?: boolean;
 }

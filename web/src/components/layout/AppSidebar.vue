@@ -3,8 +3,11 @@ import { computed } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
+  CalendarDays,
   CheckSquare,
   Bookmark,
+  FileText,
+  Bell,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,11 +22,26 @@ import {
 } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 
+const props = defineProps<{
+  mobile?: boolean
+}>()
+
+const emit = defineEmits<{
+  navigate: []
+}>()
+
 const route = useRoute()
 const uiStore = useUiStore()
 const { t } = useI18n()
 
+const isCollapsed = computed(() => !props.mobile && uiStore.isSidebarCollapsed)
+
 const navItems = computed(() => [
+  {
+    name: t('nav.today'),
+    path: '/today',
+    icon: CalendarDays,
+  },
   {
     name: t('nav.tasks'),
     path: '/tasks',
@@ -33,6 +51,16 @@ const navItems = computed(() => [
     name: t('nav.bookmarks'),
     path: '/bookmarks',
     icon: Bookmark,
+  },
+  {
+    name: t('nav.notes'),
+    path: '/notes',
+    icon: FileText,
+  },
+  {
+    name: t('nav.reminders'),
+    path: '/reminders',
+    icon: Bell,
   },
   {
     name: t('nav.settings'),
@@ -49,44 +77,45 @@ function isCurrentRoute(path: string) {
 <template>
   <TooltipProvider :delay-duration="150">
     <aside
-      class="h-screen border-r border-border/40 bg-card/40 backdrop-blur-sm flex flex-col flex-shrink-0 select-none transition-all duration-300 ease-in-out"
-      :class="uiStore.isSidebarCollapsed ? 'w-[68px]' : 'w-64'"
+      class="h-full border-r border-border/40 bg-card/40 backdrop-blur-sm flex flex-col flex-shrink-0 select-none transition-all duration-300 ease-in-out"
+      :class="mobile ? 'w-full' : isCollapsed ? 'w-[68px]' : 'w-64'"
     >
       <!-- Header Sidebar: Logo 'kivo.' + Nút thu nhỏ/mở rộng -->
       <div
         class="border-b border-border/30 flex items-center transition-all duration-300"
-        :class="uiStore.isSidebarCollapsed ? 'p-3 flex-col gap-2 justify-center' : 'p-5 justify-between'"
+        :class="isCollapsed ? 'p-3 flex-col gap-2 justify-center' : 'p-5 justify-between'"
       >
         <!-- Logo kivo. (vẫn giữ chữ kivo dù thu nhỏ hay mở rộng) -->
         <span
           class="font-bold tracking-tight text-foreground transition-all duration-300"
-          :class="uiStore.isSidebarCollapsed ? 'text-sm font-semibold' : 'text-2xl'"
+          :class="isCollapsed ? 'text-sm font-semibold' : 'text-2xl'"
         >
           kivo.
         </span>
 
         <!-- Nút Toggle thu nhỏ / mở rộng Sidebar -->
         <Button
+          v-if="!mobile"
           variant="ghost"
           size="icon"
           class="h-7 w-7 text-muted-foreground hover:text-foreground"
-          :title="uiStore.isSidebarCollapsed ? t('nav.expand') : t('nav.collapse')"
+          :title="isCollapsed ? t('nav.expand') : t('nav.collapse')"
           @click="uiStore.toggleSidebar()"
         >
-          <PanelLeftOpen v-if="uiStore.isSidebarCollapsed" class="h-4 w-4" />
+          <PanelLeftOpen v-if="isCollapsed" class="h-4 w-4" />
           <PanelLeftClose v-else class="h-4 w-4" />
-          <span class="sr-only">{{ uiStore.isSidebarCollapsed ? 'Expand' : 'Collapse' }}</span>
+          <span class="sr-only">{{ isCollapsed ? 'Expand' : 'Collapse' }}</span>
         </Button>
       </div>
 
       <!-- Workspace Switcher -->
-      <WorkspaceSwitcher :is-collapsed="uiStore.isSidebarCollapsed" />
+      <WorkspaceSwitcher :is-collapsed="isCollapsed" />
 
       <!-- Navigation List -->
-      <nav class="flex-1 space-y-1.5 overflow-y-auto" :class="uiStore.isSidebarCollapsed ? 'p-2' : 'p-4'">
+      <nav class="flex-1 space-y-1.5 overflow-y-auto" :class="isCollapsed ? 'p-2' : 'p-4'">
         <template v-for="item in navItems" :key="item.path">
           <!-- Khi thu nhỏ: Dùng Tooltip hiển thị tên khi rê chuột vào icon -->
-          <Tooltip v-if="uiStore.isSidebarCollapsed">
+          <Tooltip v-if="isCollapsed">
             <TooltipTrigger as-child>
               <RouterLink
                 :to="item.path"
@@ -96,6 +125,7 @@ function isCurrentRoute(path: string) {
                     ? 'bg-primary/10 text-primary font-semibold'
                     : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
                 ]"
+                @click="emit('navigate')"
               >
                 <component
                   :is="item.icon"
@@ -120,6 +150,7 @@ function isCurrentRoute(path: string) {
                 ? 'bg-primary/10 text-primary font-semibold'
                 : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
             ]"
+            @click="emit('navigate')"
           >
             <component
               :is="item.icon"

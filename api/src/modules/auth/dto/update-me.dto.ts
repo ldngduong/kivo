@@ -1,7 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
-/** Account settings the owner may change. Email and identity come from Google. */
+/** Account settings the owner may change. */
 export class UpdateMeDto {
   @ApiPropertyOptional({ example: 'Nguyen Van A', maxLength: 80 })
   @IsOptional()
@@ -18,4 +24,13 @@ export class UpdateMeDto {
   @IsString()
   @MaxLength(64)
   timezone?: string;
+
+  @ApiPropertyOptional({
+    enum: ['vi', 'en'],
+    example: 'vi',
+    description: 'Preferred language for background email notifications',
+  })
+  @IsOptional()
+  @IsIn(['vi', 'en'])
+  preferredLocale?: 'vi' | 'en';
 }

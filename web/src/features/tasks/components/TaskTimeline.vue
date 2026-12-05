@@ -23,7 +23,92 @@ const props = defineProps<{
 const emit = defineEmits<{
   editTask: [task: TaskDto]
   addTask: [columnId: string]
+  updateDates: [taskId: string, dates: { startAt: string; dueAt: string }]
 }>()
+
+// Kéo di chuyển / kéo giãn thanh Timeline bar theo ngày
+const dragState = ref<{
+  taskId: string
+  mode: 'move' | 'resize'
+  startX: number
+  deltaDays: number
+  origStart: Date
+  origDue: Date
+} | null>(null)
+let didDrag = false
+
+function resolveTaskDates(task: TaskDto): { start: Date; due: Date } {
+  const due = task.dueAt ? new Date(task.dueAt) : new Date(task.createdAt || today)
+  due.setHours(0, 0, 0, 0)
+  let start = task.startAt
+    ? new Date(task.startAt)
+    : task.createdAt
+      ? new Date(task.createdAt)
+      : new Date(due)
+  start.setHours(0, 0, 0, 0)
+  if (start.getTime() > due.getTime()) {
+    start = new Date(due)
+  }
+  return { start, due }
+}
+
+function beginBarDrag(event: PointerEvent, task: TaskDto, mode: 'move' | 'resize') {
+  if (event.button !== 0) return
+  event.stopPropagation()
+  const { start, due } = resolveTaskDates(task)
+  didDrag = false
+  dragState.value = {
+    taskId: task.id,
+    mode,
+    startX: event.clientX,
+    deltaDays: 0,
+    origStart: start,
+    origDue: due,
+  }
+
+  const onMove = (e: PointerEvent) => {
+    if (!dragState.value) return
+    const dx = e.clientX - dragState.value.startX
+    if (Math.abs(dx) > 5) didDrag = true
+    dragState.value.deltaDays = Math.round(dx / DAY_WIDTH)
+  }
+
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    const state = dragState.value
+    dragState.value = null
+    if (!state || state.deltaDays === 0) return
+
+    const newStart = new Date(state.origStart)
+    const newDue = new Date(state.origDue)
+    if (state.mode === 'move') {
+      newStart.setDate(newStart.getDate() + state.deltaDays)
+      newDue.setDate(newDue.getDate() + state.deltaDays)
+    } else {
+      newDue.setDate(newDue.getDate() + state.deltaDays)
+      if (newDue.getTime() < newStart.getTime()) {
+        newDue.setTime(newStart.getTime())
+      }
+    }
+    newDue.setHours(23, 59, 59, 0)
+    emit('updateDates', state.taskId, {
+      startAt: newStart.toISOString(),
+      dueAt: newDue.toISOString(),
+    })
+  }
+
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+}
+
+function handleBarClick(task: TaskDto) {
+  if (didDrag) {
+    didDrag = false
+    return
+  }
+  emit('editTask', task)
+}
 
 // Chiều rộng mỗi cột ngày (px) và chiều cao mỗi hàng task (px)
 const DAY_WIDTH = 72
@@ -67,13 +152,14 @@ const days = computed(() => {
       ? (dayOfWeek === 0 ? 'CN' : `T${dayOfWeek + 1}`)
       : d.toLocaleDateString('en-US', { weekday: 'short' })
 
+    const localIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     result.push({
       date: d,
       dayNumber: d.getDate(),
       dayName,
       isToday,
       isWeekend,
-      isoStr: d.toISOString().split('T')[0] ?? '',
+      isoStr: localIso,
     })
   }
 
@@ -138,7 +224,9 @@ const groupedColumns = computed(() => {
       .sort((a, b) => a.position - b.position)
 
     const isDone =
-      col.name.toLowerCase().includes('done') || col.name.toLowerCase().includes('hoàn thành')
+      Boolean(col.isDoneColumn) ||
+      col.name.toLowerCase().includes('done') ||
+      col.name.toLowerCase().includes('hoàn thành')
 
     return {
       column: col,
@@ -153,14 +241,32 @@ function getTaskBarCoordinates(task: TaskDto) {
   const windowStart = windowStartDate.value.getTime()
   const oneDayMs = 1000 * 60 * 60 * 24
 
-  // Nếu không có dueAt, lấy mốc createdAt hoặc today
+  // Nếu không có dueAt, lấy mốc startAt hoặc createdAt hoặc today
   let taskDue = task.dueAt ? new Date(task.dueAt) : null
   if (taskDue) {
     taskDue.setHours(0, 0, 0, 0)
   }
 
-  let taskStart = task.createdAt ? new Date(task.createdAt) : new Date(today)
+  let taskStart = task.startAt
+    ? new Date(task.startAt)
+    : task.createdAt
+      ? new Date(task.createdAt)
+      : new Date(today)
   taskStart.setHours(0, 0, 0, 0)
+
+  if (dragState.value && dragState.value.taskId === task.id) {
+    taskStart = new Date(dragState.value.origStart)
+    taskDue = new Date(dragState.value.origDue)
+    if (dragState.value.mode === 'move') {
+      taskStart.setDate(taskStart.getDate() + dragState.value.deltaDays)
+      taskDue.setDate(taskDue.getDate() + dragState.value.deltaDays)
+    } else {
+      taskDue.setDate(taskDue.getDate() + dragState.value.deltaDays)
+      if (taskDue.getTime() < taskStart.getTime()) {
+        taskDue.setTime(taskStart.getTime())
+      }
+    }
+  }
 
   // Nếu task chưa có hạn chót -> hiển thị 1 pill ngắn 1 ngày
   if (!taskDue) {
@@ -199,9 +305,8 @@ function getTaskBarCoordinates(task: TaskDto) {
 
 // Kiểm tra task quá hạn
 function isTaskOverdue(task: TaskDto): boolean {
-  if (!task.dueAt || task.completedAt) return false
-  const due = new Date(task.dueAt).getTime()
-  return due < today.getTime()
+  if (!task.dueAt || task.isCompleted) return false
+  return new Date(task.dueAt).getTime() < Date.now()
 }
 </script>
 
@@ -333,7 +438,7 @@ function isTaskOverdue(task: TaskDto): boolean {
                 <span class="text-xs font-semibold text-foreground">
                   {{ formatColumnName(group.column.name, t) }}
                 </span>
-                <span class="px-1.5 py-0.2 rounded-full text-[10px] font-semibold bg-background/80 text-foreground border border-border/40">
+                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-background/80 text-foreground border border-border/40">
                   {{ group.tasks.length }}
                 </span>
               </div>
@@ -429,16 +534,18 @@ function isTaskOverdue(task: TaskDto): boolean {
                     left: `${getTaskBarCoordinates(task).left}px`,
                     width: `${getTaskBarCoordinates(task).width}px`,
                   }"
-                  class="absolute h-7 rounded-md border text-xs px-2 flex items-center justify-between gap-1.5 transition-all shadow-2xs cursor-pointer z-10 hover:shadow-xs hover:scale-101"
+                  class="absolute h-7 rounded-md border text-xs px-2 pr-3 flex items-center justify-between gap-1.5 transition-shadow shadow-2xs cursor-grab active:cursor-grabbing z-10 hover:shadow-xs"
                   :class="[
                     group.isDone || task.completedAt
                       ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
                       : isTaskOverdue(task)
                         ? 'bg-rose-500/20 border-rose-500/60 text-rose-700 dark:text-rose-300 font-semibold'
                         : priorityConfig[task.priority]?.barBg,
+                    dragState?.taskId === task.id ? 'ring-2 ring-primary/60 z-20' : '',
                   ]"
-                  :title="task.title + (task.dueAt ? ` (Hạn: ${new Date(task.dueAt).toLocaleDateString()})` : '')"
-                  @click="emit('editTask', task)"
+                  :title="task.title + (task.dueAt ? ` (${new Date(task.dueAt).toLocaleDateString()})` : '')"
+                  @pointerdown="beginBarDrag($event, task, 'move')"
+                  @click="handleBarClick(task)"
                 >
                   <div class="flex items-center gap-1.5 min-w-0 truncate">
                     <span class="truncate font-medium text-[11px]">
@@ -455,6 +562,12 @@ function isTaskOverdue(task: TaskDto): boolean {
                       {{ task.checklist.filter(i => i.completed).length }}/{{ task.checklist.length }}
                     </span>
                   </div>
+
+                  <!-- Tay cầm kéo giãn hạn chót ở mép phải -->
+                  <div
+                    class="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize rounded-r-md hover:bg-primary/40 transition-colors"
+                    @pointerdown.stop="beginBarDrag($event, task, 'resize')"
+                  />
                 </div>
               </div>
             </div>

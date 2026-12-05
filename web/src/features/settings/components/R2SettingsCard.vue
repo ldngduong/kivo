@@ -53,6 +53,8 @@ async function handleSave() {
     if (publicBaseUrl.value.trim()) payload.publicBaseUrl = publicBaseUrl.value.trim()
 
     const updated = await updateR2Settings(payload)
+    accountId.value = ''
+    accessKeyId.value = ''
     secretAccessKey.value = ''
     emit('updated', updated)
     emit('success', t('settings.messages.saveR2Success'))
@@ -121,7 +123,7 @@ async function handleClear() {
         <Input
           id="r2-access-key"
           v-model="accessKeyId"
-          :placeholder="r2Settings?.hint || 'Access key...'"
+          :placeholder="r2Settings?.accessKeyIdHint || 'Access key...'"
           class="h-9 text-xs rounded-lg bg-background"
         />
       </div>
@@ -132,7 +134,7 @@ async function handleClear() {
           id="r2-secret-key"
           type="password"
           v-model="secretAccessKey"
-          placeholder="••••••••••••••••••••"
+          :placeholder="r2Settings?.hint || '••••••••••••••••••••'"
           class="h-9 text-xs rounded-lg bg-background"
         />
       </div>

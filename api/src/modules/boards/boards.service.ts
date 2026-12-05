@@ -21,7 +21,10 @@ import {
 import {
   BoardNotFoundError,
   BoardsRepository,
+  ColumnNotEmptyError,
   InvalidColumnOrderError,
+  LastColumnError,
+  TooManyColumnsError,
 } from './boards.repository.js';
 import { DEFAULT_COLUMN_NAMES } from '../workspaces/workspace-defaults.js';
 
@@ -81,6 +84,7 @@ export class BoardsService {
         boardId,
         dto.name,
         dto.position,
+        dto.isDoneColumn,
       ),
     );
     if (!column) {
@@ -104,17 +108,6 @@ export class BoardsService {
   }
 
   async deleteColumn(workspaceId: string, columnId: string): Promise<void> {
-    const taskCount = await this.boardsRepository.countTasksInColumn(
-      workspaceId,
-      columnId,
-    );
-    if (taskCount > 0) {
-      throw conflict(
-        'Move or delete the tasks in this column first',
-        ErrorCode.ColumnNotEmpty,
-        { taskCount },
-      );
-    }
     await this.run(() =>
       this.boardsRepository.deleteColumn(workspaceId, columnId),
     );
@@ -141,7 +134,16 @@ export class BoardsService {
       if (error instanceof BoardNotFoundError) {
         throw notFound('Board or column not found');
       }
-      if (error instanceof InvalidColumnOrderError) {
+      if (error instanceof ColumnNotEmptyError) {
+        throw conflict(error.message, ErrorCode.ColumnNotEmpty, {
+          taskCount: error.taskCount,
+        });
+      }
+      if (
+        error instanceof InvalidColumnOrderError ||
+        error instanceof LastColumnError ||
+        error instanceof TooManyColumnsError
+      ) {
         throw badRequest(error.message);
       }
       throw error;

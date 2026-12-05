@@ -32,9 +32,10 @@ httpClient.interceptors.request.use((config) => {
 
     const requestUrl = config.url || ''
     const isAuthRoute = AUTH_BYPASS_URLS.some((url) => requestUrl.includes(url))
+    const isAuthMe = requestUrl === '/auth/me' || requestUrl.startsWith('/auth/me?')
     const isWorkspaceListGet =
       requestUrl === '/workspaces' && (config.method ?? 'get').toLowerCase() === 'get'
-    if (!isAuthRoute && !isWorkspaceListGet) {
+    if (!isAuthRoute && !isAuthMe && !isWorkspaceListGet) {
       const activeWorkspaceId = localStorage.getItem('kivo_current_workspace_id')
       if (activeWorkspaceId && !config.headers['X-Workspace-Id']) {
         config.headers['X-Workspace-Id'] = activeWorkspaceId
@@ -82,6 +83,7 @@ httpClient.interceptors.response.use(
       }
 
       if (isRefreshing) {
+        originalRequest._retry = true
         // Đã có request khác đang thực hiện refresh -> xếp hàng đợi
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject })
@@ -114,7 +116,7 @@ httpClient.interceptors.response.use(
     if (
       apiErr instanceof ApiError &&
       apiErr.statusCode === 404 &&
-      apiErr.message === 'Workspace not found' &&
+      apiErr.code === 'WORKSPACE_NOT_FOUND' &&
       typeof window !== 'undefined' &&
       originalRequest.headers?.['X-Workspace-Id']
     ) {

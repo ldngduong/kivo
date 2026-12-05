@@ -59,7 +59,7 @@ const onSubmit = handleSubmit(async (values) => {
 </script>
 
 <template>
-  <main class="relative min-h-screen w-full flex items-center justify-center p-4 overflow-x-hidden">
+  <main class="relative min-h-dvh w-full flex items-center justify-center p-4 overflow-x-hidden">
     <!-- Khóa background trong container fixed chống tràn -->
     <div class="fixed inset-0 overflow-hidden pointer-events-none">
       <div
@@ -69,7 +69,7 @@ const onSubmit = handleSubmit(async (values) => {
       <div class="absolute inset-0 bg-black/55 backdrop-blur-[3px]" />
     </div>
 
-    <Card class="relative z-10 w-full max-w-md bg-card/20 backdrop-blur-md shadow-2xl">
+    <Card class="relative z-10 w-full max-w-md bg-card/90 backdrop-blur-md shadow-2xl">
       <CardHeader class="space-y-1.5 text-center">
         <CardTitle class="text-2xl font-bold tracking-tight">
           kivo.

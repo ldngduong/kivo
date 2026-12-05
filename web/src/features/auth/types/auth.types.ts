@@ -3,6 +3,7 @@ export interface CurrentUser {
   email: string
   displayName: string
   timezone: string
+  preferredLocale?: 'vi' | 'en'
   workspace: {
     id: string
     name: string
@@ -12,6 +13,17 @@ export interface CurrentUser {
     name: string
   }>
   createdAt: string
+}
+
+export interface UpdateProfileInput {
+  displayName?: string
+  timezone?: string
+  preferredLocale?: 'vi' | 'en'
+}
+
+export interface ChangePasswordInput {
+  currentPassword: string
+  newPassword: string
 }
 
 export interface SetupStatusResponse {

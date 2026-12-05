@@ -42,6 +42,26 @@ export class CreateBookmarkDto {
   @MaxLength(1_000)
   description?: string;
 
+  @ApiPropertyOptional({
+    maxLength: 2048,
+    nullable: true,
+    description: 'Optional cover/OG image URL (http/https)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  imageUrl?: string | null;
+
+  @ApiPropertyOptional({
+    maxLength: 2048,
+    nullable: true,
+    description: 'Optional favicon URL (http/https)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  faviconUrl?: string | null;
+
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID('4')

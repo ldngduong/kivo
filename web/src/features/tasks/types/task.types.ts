@@ -4,7 +4,28 @@ export interface BoardColumnDto {
   id: string
   name: string
   position: number
+  isDoneColumn?: boolean
   taskCount?: number
+}
+
+export interface CreateBoardInput {
+  name: string
+  columns?: string[]
+}
+
+export interface UpdateBoardInput {
+  name?: string
+  position?: number
+}
+
+export interface CreateLabelInput {
+  name: string
+  color: string
+}
+
+export interface UpdateLabelInput {
+  name?: string
+  color?: string
 }
 
 export interface BoardDto {
@@ -52,7 +73,10 @@ export interface TaskDto {
   imageUrl: string | null
   priority: TaskPriority
   position: number
+  startAt?: string | null
   dueAt: string | null
+  recurrenceRule?: string | null
+  recurrenceAnchor?: string | null
   completedAt: string | null
   isCompleted: boolean
   archivedAt: string | null
@@ -81,7 +105,10 @@ export interface CreateTaskInput {
   description?: string
   imageUrl?: string | null
   priority?: TaskPriority
+  startAt?: string | null
   dueAt?: string | null
+  recurrenceRule?: string | null
+  recurrenceAnchor?: 'DUE_DATE' | 'COMPLETION_DATE' | null
   labelIds?: string[]
   bookmarkIds?: string[]
 }
@@ -91,7 +118,10 @@ export interface UpdateTaskInput {
   description?: string | null
   imageUrl?: string | null
   priority?: TaskPriority
+  startAt?: string | null
   dueAt?: string | null
+  recurrenceRule?: string | null
+  recurrenceAnchor?: 'DUE_DATE' | 'COMPLETION_DATE' | null
   isCompleted?: boolean
   columnId?: string
   labelIds?: string[]
@@ -108,17 +138,23 @@ export interface MoveTaskInput {
 export interface CreateColumnInput {
   name: string
   position?: number
+  isDoneColumn?: boolean
 }
 
 export interface UpdateColumnInput {
   name?: string
   position?: number
+  isDoneColumn?: boolean
 }
+
+export type TaskDueFilter = 'overdue' | 'today' | 'upcoming' | 'none'
 
 export interface TasksQueryParams {
   boardId?: string
   columnId?: string
   labelId?: string
+  priority?: TaskPriority
+  due?: TaskDueFilter
   status?: 'open' | 'completed' | 'all'
   search?: string
   archived?: boolean

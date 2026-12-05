@@ -6,6 +6,12 @@ import {
 } from '../../common/errors/app-exception.js';
 import { DeliveryError } from '../../common/errors/delivery-error.js';
 import { describeError } from '../../common/utils/redact.js';
+import { escapeHtml } from '../../common/utils/text.js';
+import {
+  parseSafeHttpUrl,
+  resolvePublicAddresses,
+  UnsafeUrlError,
+} from '../bookmarks/metadata/url-safety.js';
 import type { SessionUser } from '../../common/types/request-context.js';
 import type { SupportedLocale } from '../../common/i18n/locale.helper.js';
 import { translate } from '../../common/i18n/messages.js';
@@ -59,6 +65,15 @@ export class ProviderSettingsService {
             apiUrl: dto.firecrawl.apiUrl,
           }
         : undefined,
+      ai: dto.ai
+        ? {
+            provider: dto.ai.provider,
+            apiKey: dto.ai.apiKey,
+            baseUrl: dto.ai.baseUrl,
+            model: dto.ai.model,
+            enabled: dto.ai.enabled,
+          }
+        : undefined,
     });
     return this.get(userId);
   }
@@ -71,13 +86,16 @@ export class ProviderSettingsService {
       provider !== 'email' &&
       provider !== 'telegram' &&
       provider !== 'r2' &&
-      provider !== 'firecrawl'
+      provider !== 'firecrawl' &&
+      provider !== 'ai'
     ) {
-      throw badRequest('provider must be "email", "telegram", "r2", or "firecrawl"');
+      throw badRequest(
+        'provider must be "email", "telegram", "r2", "firecrawl", or "ai"',
+      );
     }
     await this.providers.clear(
       userId,
-      provider as 'email' | 'telegram' | 'r2' | 'firecrawl',
+      provider as 'email' | 'telegram' | 'r2' | 'firecrawl' | 'ai',
     );
     return this.get(userId);
   }
@@ -103,7 +121,7 @@ export class ProviderSettingsService {
           to: targetEmail,
           subject: 'Kivo test notification',
           text: `Email delivery through Resend works. Target: ${targetEmail}`,
-          html: `<p>Email delivery through Resend works.</p><p>Recipient: <strong>${targetEmail}</strong></p>`,
+          html: `<p>Email delivery through Resend works.</p><p>Recipient: <strong>${escapeHtml(targetEmail)}</strong></p>`,
         },
         credentials,
       );
@@ -136,9 +154,17 @@ export class ProviderSettingsService {
     }
     const targetUrl = testUrl?.trim() || 'https://example.com';
     try {
-      await this.firecrawl.scrape(targetUrl, credentials, locale);
+      const parsed = parseSafeHttpUrl(targetUrl);
+      const addresses = await resolvePublicAddresses(parsed.hostname);
+      if (addresses.length === 0) {
+        throw new UnsafeUrlError('This host is not reachable from the server');
+      }
+      await this.firecrawl.scrape(parsed.toString(), credentials, locale);
       return { delivered: true };
     } catch (error) {
+      if (error instanceof UnsafeUrlError) {
+        throw new AppException(ErrorCode.BlockedUrl, error.message, 400);
+      }
       return {
         delivered: false,
         message: describeError(error),

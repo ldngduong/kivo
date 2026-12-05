@@ -245,7 +245,7 @@ async function handleDeleteWorkspace() {
               :placeholder="t('workspace.createDialog.namePlaceholder')"
               maxlength="80"
               class="h-9 text-xs rounded-lg"
-              auto-focus
+              autofocus
             />
           </div>
 

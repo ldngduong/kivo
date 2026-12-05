@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import type { Workspace } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infrastructure/database/prisma.service.js';
 import { newId } from '../../common/utils/id.js';
+import { runSerializable } from '../../common/utils/transaction.js';
 import {
   DEFAULT_BOARD_NAME,
   DEFAULT_COLUMN_NAMES,
+  isDefaultDoneColumnName,
 } from './workspace-defaults.js';
 
 export type WorkspaceWithCounts = Workspace & {
@@ -82,6 +84,7 @@ export class WorkspacesRepository {
           boardId,
           name: colName,
           position,
+          isDoneColumn: isDefaultDoneColumnName(colName),
         })),
       });
     });
@@ -111,5 +114,29 @@ export class WorkspacesRepository {
 
   async delete(id: string): Promise<void> {
     await this.prisma.workspace.delete({ where: { id } });
+  }
+
+  async deleteOwned(
+    id: string,
+    ownerId: string,
+  ): Promise<'deleted' | 'not_found' | 'last_workspace'> {
+    return runSerializable<'deleted' | 'not_found' | 'last_workspace'>(
+      this.prisma,
+      async (tx) => {
+        const workspace = await tx.workspace.findFirst({
+          where: { id, ownerId },
+          select: { id: true },
+        });
+        if (!workspace) {
+          return 'not_found';
+        }
+        const total = await tx.workspace.count({ where: { ownerId } });
+        if (total <= 1) {
+          return 'last_workspace';
+        }
+        await tx.workspace.delete({ where: { id } });
+        return 'deleted';
+      },
+    );
   }
 }

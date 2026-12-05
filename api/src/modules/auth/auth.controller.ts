@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
   HttpStatus,
+  Param,
   Patch,
   Post,
   Req,
@@ -27,9 +29,13 @@ import {
   notFound,
   unauthenticated,
 } from '../../common/errors/app-exception.js';
-import type { SessionUser } from '../../common/types/request-context.js';
+import type {
+  RequestWithContext,
+  SessionUser,
+} from '../../common/types/request-context.js';
 import { UsersService } from '../users/users.service.js';
-import { AuthService } from './auth.service.js';
+import { AuthService, ConcurrentRefreshException } from './auth.service.js';
+import { SessionService } from './session.service.js';
 import {
   clearRefreshCookie,
   clearSessionCookie,
@@ -44,6 +50,10 @@ import { UpdateMeDto } from './dto/update-me.dto.js';
 import { SetupDto } from './dto/setup.dto.js';
 import { ChangePasswordDto, LoginDto } from './dto/login.dto.js';
 import { SetupStatusResponseDto } from './dto/setup-status.response.js';
+import {
+  ActiveSessionResponseDto,
+  RevokeOtherSessionsResponseDto,
+} from './dto/session.response.js';
 
 const ONE_MINUTE_MS = 60_000;
 
@@ -53,6 +63,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly usersService: UsersService,
+    private readonly sessions: SessionService,
     private readonly config: AppConfigService,
   ) {}
 
@@ -184,8 +195,10 @@ export class AuthController {
       }
       return toCurrentUser(owner);
     } catch (error) {
-      clearSessionCookie(response, this.config);
-      clearRefreshCookie(response, this.config);
+      if (!(error instanceof ConcurrentRefreshException)) {
+        clearSessionCookie(response, this.config);
+        clearRefreshCookie(response, this.config);
+      }
       throw error;
     }
   }
@@ -214,20 +227,30 @@ export class AuthController {
 
   @Post('password')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 10, ttl: ONE_MINUTE_MS } })
   @ApiOperation({
     summary: 'Change the account password',
     description:
-      'Requires the current password. The session stays valid; other browsers keep their sessions until they expire or are revoked.',
+      'Requires the current password. Revokes all prior sessions and refresh tokens, and rotates the calling browser session.',
   })
   @ApiNoContentResponse({ description: 'Password updated' })
   async changePassword(
     @CurrentUser() user: SessionUser,
     @Body() body: ChangePasswordDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
-    await this.authService.changePassword(
+    const result = await this.authService.changePassword(
       user.id,
       body.currentPassword,
       body.newPassword,
+      this.requestMeta(request),
+    );
+    this.applySessionCookies(
+      response,
+      result.token,
+      result.refreshToken,
+      result.refreshExpiresAt,
     );
   }
 
@@ -250,6 +273,45 @@ export class AuthController {
     });
     clearSessionCookie(response, this.config);
     clearRefreshCookie(response, this.config);
+  }
+
+  @Get('sessions')
+  @ApiOperation({ summary: 'List active sessions for the signed-in account' })
+  @ApiOkResponse({ type: [ActiveSessionResponseDto] })
+  listSessions(
+    @CurrentUser() user: SessionUser,
+    @Req() request: RequestWithContext,
+  ): Promise<ActiveSessionResponseDto[]> {
+    return this.sessions.listActiveForUser(user.id, request.session?.id);
+  }
+
+  @Post('sessions/revoke-others')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Revoke all other active sessions' })
+  @ApiOkResponse({ type: RevokeOtherSessionsResponseDto })
+  async revokeOtherSessions(
+    @CurrentUser() user: SessionUser,
+    @Req() request: RequestWithContext,
+  ): Promise<RevokeOtherSessionsResponseDto> {
+    const revokedCount = await this.sessions.revokeOtherSessions(
+      user.id,
+      request.session?.id,
+    );
+    return { revokedCount };
+  }
+
+  @Delete('sessions/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Revoke a specific active session' })
+  @ApiNoContentResponse({ description: 'Session revoked' })
+  async revokeSession(
+    @CurrentUser() user: SessionUser,
+    @Param('id') sessionId: string,
+  ): Promise<void> {
+    const removed = await this.sessions.revokeUserSession(user.id, sessionId);
+    if (!removed) {
+      throw notFound('Session not found');
+    }
   }
 
   private requestMeta(request: Request): { ip?: string; userAgent?: string } {

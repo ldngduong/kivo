@@ -32,15 +32,24 @@ export function open(sealed: string, key: Buffer): string {
   if (key.length !== 32) {
     throw new Error('Encryption key must be 32 bytes');
   }
-  const [version, ivPart, ciphertextPart, tagPart] = sealed.split('.');
-  if (version !== VERSION || !ivPart || !ciphertextPart || !tagPart) {
+  const parts = sealed.split('.');
+  if (parts.length !== 4) {
     throw new Error('Unsupported encrypted payload');
   }
-  const decipher = createDecipheriv(
-    ALGORITHM,
-    key,
-    Buffer.from(ivPart, 'base64url'),
-  );
+  const [version, ivPart, ciphertextPart, tagPart] = parts;
+  if (
+    version !== VERSION ||
+    !ivPart ||
+    ciphertextPart === undefined ||
+    !tagPart
+  ) {
+    throw new Error('Unsupported encrypted payload');
+  }
+  const iv = Buffer.from(ivPart, 'base64url');
+  if (iv.length !== IV_BYTES) {
+    throw new Error('Unsupported encrypted payload');
+  }
+  const decipher = createDecipheriv(ALGORITHM, key, iv);
   decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
   return Buffer.concat([
     decipher.update(Buffer.from(ciphertextPart, 'base64url')),

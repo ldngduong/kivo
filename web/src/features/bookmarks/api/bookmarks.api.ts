@@ -2,6 +2,8 @@ import { http } from '@/lib/api/http-client'
 import type {
   BookmarkDto,
   BookmarkCollectionDto,
+  BookmarkReaderDto,
+  BookmarkTagDto,
   BookmarksListResponse,
   BookmarksQueryParams,
   CreateBookmarkInput,
@@ -62,4 +64,19 @@ export async function updateCollection(id: string, input: UpdateCollectionInput)
 
 export async function deleteCollection(id: string): Promise<void> {
   await http.delete(`/bookmark-collections/${id}`)
+}
+
+export async function listBookmarkTags(): Promise<BookmarkTagDto[]> {
+  const { data } = await http.get<BookmarkTagDto[]>('/tags')
+  return data
+}
+
+export async function getBookmarkReader(id: string): Promise<BookmarkReaderDto> {
+  const { data } = await http.get<BookmarkReaderDto>(`/bookmarks/${id}/reader`)
+  return data
+}
+
+export async function captureBookmarkSnapshot(id: string): Promise<BookmarkReaderDto> {
+  const { data } = await http.post<BookmarkReaderDto>(`/bookmarks/${id}/snapshot`)
+  return data
 }

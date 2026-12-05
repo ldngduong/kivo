@@ -7,16 +7,18 @@ import {
   Trash2,
   Loader2,
   ImageIcon,
+  Sparkles,
   X,
-  ExternalLink,
   Eye,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { http } from '@/lib/api/http-client'
 import { uploadImage } from '@/lib/api/storage.api'
+import { getApiErrorMessage } from '@/lib/api/api-error'
+import TaskCoverLightbox from './TaskCoverLightbox.vue'
 import {
   useAddChecklistItem,
   useDeleteChecklistItem,
@@ -40,6 +42,9 @@ const newItemText = ref('')
 const selectedItemFile = ref<File | null>(null)
 const localPreviewUrl = ref<string | null>(null)
 const isSubmittingNew = ref(false)
+const isSuggestingAi = ref(false)
+const aiSuggestions = ref<string[]>([])
+const checklistError = ref('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const itemFileInputRefs = ref<Record<string, HTMLInputElement | null>>({})
 
@@ -98,17 +103,20 @@ async function handleAddItem() {
   const text = newItemText.value.trim()
   if (!text || isAdding.value) return
 
+  checklistError.value = ''
+
   try {
     isSubmittingNew.value = true
     let uploadedImageUrl: string | undefined = undefined
 
-    // Upload ảnh chỉ khi thực sự bấm Thêm
+    // Upload ảnh chỉ khi thực sự bấm Thêm — nếu upload thất bại thì dừng để không mất ảnh đính kèm
     if (selectedItemFile.value) {
       try {
         const { url } = await uploadImage(selectedItemFile.value)
         uploadedImageUrl = url
       } catch (uploadErr) {
-        console.error('Lỗi khi tải ảnh việc con:', uploadErr)
+        checklistError.value = getApiErrorMessage(uploadErr, t('tasks.form.uploadFailed'))
+        return
       }
     }
 
@@ -123,7 +131,7 @@ async function handleAddItem() {
     newItemText.value = ''
     handleRemoveSelectedFile()
   } catch (err) {
-    console.error('Lỗi khi thêm checklist item:', err)
+    checklistError.value = getApiErrorMessage(err, t('common.error'))
   } finally {
     isSubmittingNew.value = false
   }
@@ -135,6 +143,8 @@ async function handleItemImageUpload(event: Event, item: ChecklistItemDto) {
   const file = target.files?.[0]
   if (!file) return
 
+  checklistError.value = ''
+
   try {
     const { url } = await uploadImage(file)
     updateMutation.mutate({
@@ -142,7 +152,7 @@ async function handleItemImageUpload(event: Event, item: ChecklistItemDto) {
       input: { imageUrl: url },
     })
   } catch (err) {
-    console.error('Lỗi khi cập nhật ảnh cho mục việc con:', err)
+    checklistError.value = getApiErrorMessage(err, t('tasks.form.uploadFailed'))
   } finally {
     if (target) target.value = ''
   }
@@ -188,6 +198,33 @@ function handleDelete(itemId: string) {
   })
 }
 
+async function handleSuggestAiChecklist() {
+  isSuggestingAi.value = true
+  checklistError.value = ''
+  try {
+    const { data } = await http.post<{ suggestions: string[] }>(
+      `/ai/tasks/${props.taskId}/suggest-checklist`,
+    )
+    aiSuggestions.value = data.suggestions || []
+  } catch (err) {
+    checklistError.value = getApiErrorMessage(err, t('common.error'))
+  } finally {
+    isSuggestingAi.value = false
+  }
+}
+
+async function handleAcceptAiSuggestion(text: string) {
+  try {
+    await addMutation.mutateAsync({
+      taskId: props.taskId,
+      input: { text },
+    })
+    aiSuggestions.value = aiSuggestions.value.filter((s) => s !== text)
+  } catch (err) {
+    checklistError.value = getApiErrorMessage(err, t('common.error'))
+  }
+}
+
 onUnmounted(() => {
   if (localPreviewUrl.value) {
     URL.revokeObjectURL(localPreviewUrl.value)
@@ -205,13 +242,60 @@ onUnmounted(() => {
           <span>{{ t('tasks.checklist.title') }}</span>
         </div>
 
-        <span
-          v-if="totalCount > 0"
-          class="text-xs font-semibold"
-          :class="percentage === 100 ? 'text-emerald-500' : 'text-muted-foreground'"
-        >
-          {{ completedCount }}/{{ totalCount }} ({{ percentage }}%)
-        </span>
+        <div class="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="h-6.5 px-2 text-[11px] gap-1 text-primary hover:text-primary"
+            :disabled="isSuggestingAi"
+            @click="handleSuggestAiChecklist"
+          >
+            <Loader2 v-if="isSuggestingAi" class="h-3 w-3 animate-spin" />
+            <Sparkles v-else class="h-3 w-3" />
+            <span>{{ t('tasks.checklist.aiSuggest') }}</span>
+          </Button>
+
+          <span
+            v-if="totalCount > 0"
+            class="text-xs font-semibold"
+            :class="percentage === 100 ? 'text-emerald-500' : 'text-muted-foreground'"
+          >
+            {{ completedCount }}/{{ totalCount }} ({{ percentage }}%)
+          </span>
+        </div>
+      </div>
+
+      <!-- Gợi ý từ AI (Draft suggestions) -->
+      <div
+        v-if="aiSuggestions.length > 0"
+        class="rounded-lg border border-primary/25 bg-primary/5 p-2.5 space-y-1.5"
+      >
+        <div class="flex items-center justify-between text-[11px] font-semibold text-primary">
+          <span class="flex items-center gap-1">
+            <Sparkles class="h-3 w-3" />
+            {{ t('tasks.checklist.aiDraftTitle') }}
+          </span>
+          <button
+            type="button"
+            class="text-muted-foreground hover:text-foreground cursor-pointer"
+            @click="aiSuggestions = []"
+          >
+            <X class="h-3 w-3" />
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="suggestion in aiSuggestions"
+            :key="suggestion"
+            type="button"
+            class="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background px-2 py-1 text-[11px] text-foreground hover:border-primary hover:text-primary transition-colors cursor-pointer text-left"
+            @click="handleAcceptAiSuggestion(suggestion)"
+          >
+            <Plus class="h-3 w-3 shrink-0" />
+            <span>{{ suggestion }}</span>
+          </button>
+        </div>
       </div>
 
       <!-- Thanh tiến độ (Progress bar) -->
@@ -240,12 +324,10 @@ onUnmounted(() => {
         >
           <div class="flex items-center gap-3 flex-1 min-w-0">
             <Checkbox
-              :checked="item.completed"
               :model-value="item.completed"
               class="size-4.5 cursor-pointer"
-              @update:checked="(val) => handleToggle(item, Boolean(val))"
               @update:model-value="(val) => handleToggle(item, Boolean(val))"
-              @click.stop="handleToggle(item, !item.completed)"
+              @click.stop
             />
 
             <!-- Ảnh thumbnail của việc con nếu có: bấm để xem ảnh phóng to -->
@@ -268,7 +350,7 @@ onUnmounted(() => {
               <!-- Nút xóa ảnh việc con -->
               <button
                 type="button"
-                class="absolute -top-1.5 -right-1.5 bg-destructive text-destructive-foreground rounded-full p-1 opacity-0 group-hover/thumb:opacity-100 transition-opacity shadow-sm cursor-pointer"
+                class="absolute -top-1.5 -right-1.5 bg-destructive text-destructive-foreground rounded-full p-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/thumb:opacity-100 focus-visible:opacity-100 transition-opacity shadow-sm cursor-pointer"
                 :title="t('tasks.checklist.removeImage')"
                 @click.stop="handleRemoveItemImage(item)"
               >
@@ -285,8 +367,8 @@ onUnmounted(() => {
             </span>
           </div>
 
-          <!-- Các nút thao tác hover: Đính kèm ảnh + Xóa -->
-          <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+          <!-- Các nút thao tác: Đính kèm ảnh + Xóa -->
+          <div class="flex items-center gap-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex-shrink-0">
             <!-- Nút đính ảnh nếu chưa có -->
             <button
               v-if="!item.imageUrl"
@@ -405,48 +487,12 @@ onUnmounted(() => {
           <span>{{ t('tasks.checklist.add') }}</span>
         </Button>
       </div>
+
+      <p v-if="checklistError" class="text-xs text-destructive">
+        {{ checklistError }}
+      </p>
     </div>
 
-    <!-- Lightbox Modal Phóng to xem ảnh (Dùng Dialog chuẩn để click ngoài & Esc tự đóng độc lập) -->
-    <Dialog :open="Boolean(previewImageUrl)" @update:open="(val) => { if (!val) previewImageUrl = null }">
-      <DialogContent
-        :show-close-button="false"
-        class="!max-w-4xl !w-[94vw] sm:!w-auto !p-0 !bg-transparent !border-0 !shadow-none !rounded-none flex flex-col items-center justify-center gap-3 select-none"
-      >
-        <div class="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center gap-3">
-          <button
-            type="button"
-            class="absolute -top-11 right-0 p-2 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors cursor-pointer shadow-md"
-            :title="t('tasks.lightbox.close')"
-            @click="previewImageUrl = null"
-          >
-            <X class="h-5 w-5" />
-          </button>
-
-          <div class="w-full flex items-center justify-center max-h-[85vh] overflow-hidden rounded-lg bg-black/60 border border-white/10 shadow-2xl">
-            <img
-              :src="previewImageUrl?.startsWith('blob:') ? previewImageUrl : resolveImageUrl(previewImageUrl)"
-              alt="Preview"
-              class="w-full sm:w-auto max-h-[82vh] object-contain rounded-lg select-none"
-            />
-          </div>
-
-          <div
-            v-if="previewImageUrl && !previewImageUrl.startsWith('blob:')"
-            class="flex items-center justify-end w-full px-2 text-xs text-white/70"
-          >
-            <a
-              :href="resolveImageUrl(previewImageUrl)"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 hover:text-white underline cursor-pointer"
-            >
-              <ExternalLink class="h-3.5 w-3.5" />
-              {{ t('tasks.lightbox.openOriginal') }}
-            </a>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <TaskCoverLightbox :image-url="previewImageUrl" @close="previewImageUrl = null" />
   </div>
 </template>

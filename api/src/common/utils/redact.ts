@@ -8,21 +8,27 @@ const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
     /\b(client[_-]?secret|password|passwd|secret|token|api[_-]?key)("?\s*[:=]\s*"?)[^\s"',&;}]+/gi,
     '$1$2[redacted]',
   ],
-  // Connection-string credentials (postgres://user:pass@host).
-  [/(\b[a-z]+:\/\/)[^\s:@/]+:[^\s@/]+@/gi, '$1[redacted]@'],
+  // Connection-string credentials (postgres://user:pass@host or redis://:pass@host).
+  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s:@/]*:[^\s@/]+@/gi, '$1[redacted]@'],
 ];
 
 const MAX_ERROR_LENGTH = 500;
+
+/** Removes credentials from text without length truncation (for stack traces). */
+export function redactSecretsUnlimited(input: string): string {
+  let output = input;
+  for (const [pattern, replacement] of PATTERNS) {
+    output = output.replace(pattern, replacement);
+  }
+  return output;
+}
 
 /**
  * Removes credentials from text that may reach logs, the database or an API
  * response (delivery errors, queue failures, provider responses).
  */
 export function redactSecrets(input: string): string {
-  let output = input;
-  for (const [pattern, replacement] of PATTERNS) {
-    output = output.replace(pattern, replacement);
-  }
+  const output = redactSecretsUnlimited(input);
   return output.length > MAX_ERROR_LENGTH
     ? `${output.slice(0, MAX_ERROR_LENGTH)}…`
     : output;

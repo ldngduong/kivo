@@ -56,6 +56,7 @@ describe('Delivery provider settings', () => {
         source: 'none',
         bucket: null,
         accountIdHint: null,
+        accessKeyIdHint: null,
         publicBaseUrl: null,
       },
       firecrawl: {
@@ -63,6 +64,15 @@ describe('Delivery provider settings', () => {
         hint: null,
         source: 'none',
         apiUrl: 'https://api.firecrawl.dev',
+      },
+      ai: {
+        configured: false,
+        enabled: false,
+        hint: null,
+        source: 'none',
+        provider: null,
+        baseUrl: null,
+        model: null,
       },
     });
   });
@@ -172,6 +182,15 @@ describe('Delivery provider settings', () => {
   });
 
   it('scopes settings to the authenticated account', async () => {
+    await client()
+      .put('/api/v1/settings/providers')
+      .send({
+        email: {
+          apiKey: 're_owner_secret_9999',
+          from: 'Owner <o@example.com>',
+        },
+      });
+
     const { createSyntheticUser } = await import('../utils/fixtures.js');
     const intruder = await createSyntheticUser(
       prisma,
@@ -184,5 +203,21 @@ describe('Delivery provider settings', () => {
       (await intruderApi.get('/api/v1/settings/providers')).body.email
         .configured,
     ).toBe(false);
+  });
+
+  it('rejects malformed R2 accountId and invalid notificationEmail', async () => {
+    const badR2 = await client()
+      .put('/api/v1/settings/providers')
+      .send({
+        r2: { accountId: 'evil.example.com#' },
+      });
+    expect(badR2.status).toBe(400);
+
+    const badEmail = await client()
+      .put('/api/v1/settings/providers')
+      .send({
+        email: { notificationEmail: 'not-an-email<script>' },
+      });
+    expect(badEmail.status).toBe(400);
   });
 });

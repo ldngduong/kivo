@@ -8,6 +8,7 @@ export const ErrorCode = {
   InvalidCredentials: 'INVALID_CREDENTIALS',
   Forbidden: 'FORBIDDEN',
   NotFound: 'NOT_FOUND',
+  WorkspaceNotFound: 'WORKSPACE_NOT_FOUND',
   Conflict: 'CONFLICT',
   InstallCompleted: 'INSTALL_COMPLETED',
   PayloadTooLarge: 'PAYLOAD_TOO_LARGE',

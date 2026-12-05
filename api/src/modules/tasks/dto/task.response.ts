@@ -33,7 +33,10 @@ export class TaskResponseDto {
   @ApiProperty({ nullable: true, example: 'Notes about the release' })
   description!: string | null;
 
-  @ApiPropertyOptional({ nullable: true, example: 'https://r2.example.com/cover.png' })
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'https://r2.example.com/cover.png',
+  })
   imageUrl!: string | null;
 
   @ApiProperty({ enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] })
@@ -43,7 +46,16 @@ export class TaskResponseDto {
   position!: number;
 
   @ApiProperty({ format: 'date-time', nullable: true })
+  startAt!: string | null;
+
+  @ApiProperty({ format: 'date-time', nullable: true })
   dueAt!: string | null;
+
+  @ApiProperty({ nullable: true, example: 'FREQ=WEEKLY;BYDAY=MO' })
+  recurrenceRule!: string | null;
+
+  @ApiProperty({ nullable: true, enum: ['DUE_DATE', 'COMPLETION_DATE'] })
+  recurrenceAnchor!: string | null;
 
   @ApiProperty({ format: 'date-time', nullable: true })
   completedAt!: string | null;
@@ -87,12 +99,12 @@ export function toTaskResponse(task: TaskWithRelations): TaskResponseDto {
     imageUrl: task.imageUrl ?? null,
     priority: task.priority,
     position: task.position,
+    startAt: task.startAt?.toISOString() ?? null,
     dueAt: task.dueAt?.toISOString() ?? null,
+    recurrenceRule: task.recurrenceRule ?? null,
+    recurrenceAnchor: task.recurrenceAnchor ?? null,
     completedAt: task.completedAt?.toISOString() ?? null,
-    isCompleted:
-      task.checklist.length > 0
-        ? task.checklist.every((item) => item.completed)
-        : task.completedAt !== null,
+    isCompleted: task.completedAt !== null,
     archivedAt: task.archivedAt?.toISOString() ?? null,
     isArchived: task.archivedAt !== null,
     labels: [...task.labels]

@@ -225,7 +225,13 @@ export class NotificationChannelsService {
     const expected = createHash('sha256').update(code, 'utf8').digest('hex');
     if (!safeEqual(expected, pending.hash)) {
       pending.attempts += 1;
-      await this.redis.set(key, JSON.stringify(pending), VERIFICATION_TTL_MS);
+      if (pending.attempts >= MAX_VERIFICATION_ATTEMPTS) {
+        await this.redis.delete(key);
+      } else {
+        const remainingTtlMs = await this.redis.client.pttl(key);
+        const ttl = remainingTtlMs > 0 ? remainingTtlMs : VERIFICATION_TTL_MS;
+        await this.redis.set(key, JSON.stringify(pending), ttl);
+      }
       throw badRequest('The verification code is incorrect', {
         attemptsLeft: Math.max(0, MAX_VERIFICATION_ATTEMPTS - pending.attempts),
       });
@@ -277,13 +283,18 @@ export class NotificationChannelsService {
   async listDeliverableChannels(userId: string): Promise<DeliverableChannel[]> {
     let channels = await this.repository.listDeliverable(userId);
     if (channels.length === 0) {
-      const user = await this.repository.findUserById(userId);
-      const userAddress = user?.email ?? '';
-      const emailChannel = await this.repository.ensureEmailChannel(
-        userId,
-        this.encrypt({ address: userAddress }),
-      );
-      channels = [emailChannel];
+      // Only auto-provision default email when the owner has no channels at all;
+      // never override channels the owner explicitly paused (enabled: false).
+      const allChannels = await this.repository.listByUser(userId);
+      if (allChannels.length === 0) {
+        const user = await this.repository.findUserById(userId);
+        const userAddress = user?.email ?? '';
+        const emailChannel = await this.repository.ensureEmailChannel(
+          userId,
+          this.encrypt({ address: userAddress }),
+        );
+        channels = [emailChannel];
+      }
     }
     return channels.map((channel) => ({
       id: channel.id,

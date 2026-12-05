@@ -3,15 +3,20 @@ import type {
   BoardColumnDto,
   BoardDto,
   ChecklistItemDto,
+  CreateBoardInput,
   CreateChecklistItemInput,
   CreateColumnInput,
+  CreateLabelInput,
   CreateTaskInput,
   MoveTaskInput,
   TaskDto,
+  TaskLabelDto,
   TasksListResponse,
   TasksQueryParams,
+  UpdateBoardInput,
   UpdateChecklistItemInput,
   UpdateColumnInput,
+  UpdateLabelInput,
   UpdateTaskInput,
 } from '../types/task.types'
 
@@ -19,6 +24,47 @@ import type {
 export async function listBoards(): Promise<BoardDto[]> {
   const { data } = await http.get<BoardDto[]>('/boards')
   return data
+}
+
+export async function createBoard(input: CreateBoardInput): Promise<BoardDto> {
+  const { data } = await http.post<BoardDto>('/boards', input)
+  return data
+}
+
+export async function updateBoard(id: string, input: UpdateBoardInput): Promise<BoardDto> {
+  const { data } = await http.patch<BoardDto>(`/boards/${id}`, input)
+  return data
+}
+
+export async function deleteBoard(id: string): Promise<void> {
+  await http.delete(`/boards/${id}`)
+}
+
+export async function reorderColumns(
+  boardId: string,
+  columnIds: string[],
+): Promise<BoardColumnDto[]> {
+  const { data } = await http.post<BoardColumnDto[]>('/columns/reorder', { boardId, columnIds })
+  return data
+}
+
+export async function listLabels(): Promise<TaskLabelDto[]> {
+  const { data } = await http.get<TaskLabelDto[]>('/labels')
+  return data
+}
+
+export async function createLabel(input: CreateLabelInput): Promise<TaskLabelDto> {
+  const { data } = await http.post<TaskLabelDto>('/labels', input)
+  return data
+}
+
+export async function updateLabel(id: string, input: UpdateLabelInput): Promise<TaskLabelDto> {
+  const { data } = await http.patch<TaskLabelDto>(`/labels/${id}`, input)
+  return data
+}
+
+export async function deleteLabel(id: string): Promise<void> {
+  await http.delete(`/labels/${id}`)
 }
 
 // Lấy danh sách Tasks (có lọc theo boardId, columnId, search...)

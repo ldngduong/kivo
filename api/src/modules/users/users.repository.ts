@@ -7,6 +7,7 @@ import {
   DEFAULT_BOARD_NAME,
   DEFAULT_COLUMN_NAMES,
   DEFAULT_WORKSPACE_NAME,
+  isDefaultDoneColumnName,
 } from '../workspaces/workspace-defaults.js';
 
 export type UserWithWorkspace = User & {
@@ -35,14 +36,24 @@ export class UsersRepository {
   findWithWorkspaceById(id: string): Promise<UserWithWorkspace | null> {
     return this.prisma.user.findUnique({
       where: { id },
-      include: { workspaces: { select: { id: true, name: true }, orderBy: { createdAt: 'asc' } } },
+      include: {
+        workspaces: {
+          select: { id: true, name: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
     });
   }
 
   /** The MVP admits exactly one owner, so "the" user is the oldest row. */
   findOwner(): Promise<UserWithWorkspace | null> {
     return this.prisma.user.findFirst({
-      include: { workspaces: { select: { id: true, name: true }, orderBy: { createdAt: 'asc' } } },
+      include: {
+        workspaces: {
+          select: { id: true, name: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
       orderBy: { createdAt: 'asc' },
     });
   }
@@ -50,7 +61,12 @@ export class UsersRepository {
   findByEmail(email: string): Promise<UserWithWorkspace | null> {
     return this.prisma.user.findUnique({
       where: { email },
-      include: { workspaces: { select: { id: true, name: true }, orderBy: { createdAt: 'asc' } } },
+      include: {
+        workspaces: {
+          select: { id: true, name: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
     });
   }
 
@@ -133,6 +149,7 @@ export class UsersRepository {
           boardId,
           name,
           position,
+          isDoneColumn: isDefaultDoneColumnName(name),
         })),
       });
     });

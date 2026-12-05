@@ -8,6 +8,8 @@ const baseUser: UserWithWorkspace = {
   passwordHash: null,
   displayName: 'Owner',
   timezone: 'UTC',
+  preferredLocale: 'vi',
+  calendarFeedTokenHash: null,
   createdAt: new Date(),
   updatedAt: new Date(),
   workspaces: [

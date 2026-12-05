@@ -127,23 +127,27 @@ function handleDelete(id: string) {
                   v-model="editingName"
                   class="h-7 text-xs rounded px-2 flex-1"
                   autofocus
+                  :disabled="isUpdating"
                   @keydown.enter.prevent="saveEdit(col.id)"
-                  @keydown.esc="cancelEdit"
+                  @keydown.esc.stop.prevent="cancelEdit"
                 />
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   class="h-7 w-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                  :disabled="!editingName.trim() || isUpdating"
                   @click="saveEdit(col.id)"
                 >
-                  <Check class="h-3.5 w-3.5" />
+                  <Loader2 v-if="isUpdating" class="h-3.5 w-3.5 animate-spin" />
+                  <Check v-else class="h-3.5 w-3.5" />
                 </Button>
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   class="h-7 w-7 text-muted-foreground hover:bg-muted"
+                  :disabled="isUpdating"
                   @click="cancelEdit"
                 >
                   <X class="h-3.5 w-3.5" />
@@ -155,7 +159,7 @@ function handleDelete(id: string) {
                 <div class="flex items-center gap-2 min-w-0 flex-1">
                   <Folder class="h-3.5 w-3.5 text-primary shrink-0" />
                   <span class="font-medium truncate text-foreground">{{ col.name }}</span>
-                  <span class="text-[10px] text-muted-foreground rounded-full bg-muted px-1.5 py-0.2 shrink-0">
+                  <span class="text-[10px] text-muted-foreground rounded-full bg-muted px-1.5 py-0.5 shrink-0">
                     {{ col.bookmarkCount }}
                   </span>
                 </div>
@@ -166,6 +170,7 @@ function handleDelete(id: string) {
                     size="icon"
                     variant="ghost"
                     class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    :disabled="isUpdating || isDeleting"
                     @click="startEdit(col)"
                   >
                     <Pencil class="h-3.5 w-3.5" />
@@ -175,9 +180,11 @@ function handleDelete(id: string) {
                     size="icon"
                     variant="ghost"
                     class="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    :disabled="isUpdating || isDeleting"
                     @click="handleDelete(col.id)"
                   >
-                    <Trash2 class="h-3.5 w-3.5" />
+                    <Loader2 v-if="isDeleting" class="h-3.5 w-3.5 animate-spin" />
+                    <Trash2 v-else class="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </template>

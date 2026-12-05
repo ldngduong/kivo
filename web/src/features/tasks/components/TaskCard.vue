@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Archive, CheckSquare2, MoreHorizontal, Trash2 } from 'lucide-vue-next'
+import {
+  Archive,
+  Bookmark,
+  CheckCircle2,
+  CheckSquare2,
+  Circle,
+  MoreHorizontal,
+  Repeat,
+  Trash2,
+} from 'lucide-vue-next'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +27,7 @@ const emit = defineEmits<{
   archive: [taskId: string]
   delete: [taskId: string]
   edit: [task: TaskDto]
+  toggleComplete: [task: TaskDto]
 }>()
 
 const { t, locale } = useI18n()
@@ -56,7 +66,7 @@ const dueInfo = computed(() => {
 
   const hours = due.getHours()
   const minutes = due.getMinutes()
-  const hasSpecificTime = !(hours === 23 && minutes === 59) && !(hours === 0 && minutes === 0)
+  const hasSpecificTime = !(hours === 23 && minutes === 59)
   const timeFormatted = hasSpecificTime
     ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
     : ''
@@ -127,11 +137,26 @@ const checklistStats = computed(() => {
     class="group relative rounded-lg bg-card p-3.5 transition-all hover:border-border hover:shadow-md cursor-grab active:cursor-grabbing select-none"
     @click="emit('edit', task)"
   >
-    <!-- Hàng trên: Tiêu đề (trái) + Nút Menu 3 chấm (phải) -->
+    <!-- Hàng trên: Checkbox hoàn thành + Tiêu đề (trái) + Nút Menu 3 chấm (phải) -->
     <div class="flex items-start justify-between gap-2">
-      <h4 class="text-sm font-bold leading-snug break-words text-foreground transition-all flex-1 min-w-0">
-        {{ task.title }}
-      </h4>
+      <div class="flex items-start gap-2 flex-1 min-w-0">
+        <button
+          type="button"
+          class="mt-0.5 shrink-0 text-muted-foreground hover:text-emerald-500 transition-colors cursor-pointer"
+          :title="task.isCompleted ? t('tasks.detail.incompleted') : t('tasks.detail.completed')"
+          @click.stop="emit('toggleComplete', task)"
+        >
+          <CheckCircle2 v-if="task.isCompleted" class="h-4 w-4 text-emerald-500" />
+          <Circle v-else class="h-4 w-4" />
+        </button>
+
+        <h4
+          class="text-sm font-bold leading-snug break-words transition-all flex-1 min-w-0"
+          :class="task.isCompleted ? 'line-through text-muted-foreground/70' : 'text-foreground'"
+        >
+          {{ task.title }}
+        </h4>
+      </div>
 
       <div class="shrink-0" @click.stop>
         <!-- Menu thao tác nhanh ba chấm -->
@@ -139,7 +164,8 @@ const checklistStats = computed(() => {
           <DropdownMenuTrigger as-child>
             <button
               type="button"
-              class="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+              :aria-label="t('common.actions')"
+              class="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
             >
               <MoreHorizontal class="h-3.5 w-3.5" />
             </button>
@@ -172,6 +198,21 @@ const checklistStats = computed(() => {
       {{ task.description }}
     </p>
 
+    <!-- Nhãn màu (Labels) -->
+    <div v-if="task.labels && task.labels.length > 0" class="mt-2 flex items-center gap-1 flex-wrap">
+      <span
+        v-for="label in task.labels.slice(0, 4)"
+        :key="label.id"
+        class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium border border-border/30 bg-muted/50 text-foreground"
+      >
+        <span class="h-1.5 w-1.5 rounded-full shrink-0" :style="{ backgroundColor: label.color }" />
+        <span class="truncate max-w-[90px]">{{ label.name }}</span>
+      </span>
+      <span v-if="task.labels.length > 4" class="text-[10px] text-muted-foreground">
+        +{{ task.labels.length - 4 }}
+      </span>
+    </div>
+
     <!-- Thanh tiến độ công việc (theo mẫu ảnh 2, liền mạch KHÔNG có viền / gạch phân cách) -->
     <div v-if="checklistStats" class="mt-3">
       <div
@@ -202,8 +243,25 @@ const checklistStats = computed(() => {
         {{ currentPriority.label }}
       </span>
 
-      <!-- Phía phải: Số việc con hoàn thành & Thời gian / Hạn chót cùng dòng -->
+      <!-- Phía phải: Bookmark liên kết, Lặp lại, Checklist & Hạn chót -->
       <div class="flex items-center gap-2 text-[11px] font-medium shrink-0">
+        <span
+          v-if="task.recurrenceRule"
+          class="inline-flex items-center text-primary/80"
+          :title="task.recurrenceRule"
+        >
+          <Repeat class="h-3 w-3" />
+        </span>
+
+        <span
+          v-if="task.bookmarkIds && task.bookmarkIds.length > 0"
+          class="inline-flex items-center gap-0.5 text-muted-foreground"
+          :title="t('tasks.linkedBookmarks')"
+        >
+          <Bookmark class="h-3 w-3" />
+          <span>{{ task.bookmarkIds.length }}</span>
+        </span>
+
         <span
           v-if="checklistStats"
           class="inline-flex items-center gap-1"

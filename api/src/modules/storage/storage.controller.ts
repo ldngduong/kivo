@@ -1,25 +1,42 @@
 import {
-  BadRequestException,
   Controller,
   Delete,
   Get,
-  NotFoundException,
+  HttpStatus,
+  Logger,
   Post,
   Query,
   Req,
   Res,
-  UnsupportedMediaTypeException,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import {
+  AppException,
+  badRequest,
+  ErrorCode,
+} from '../../common/errors/app-exception.js';
+import { describeError } from '../../common/utils/redact.js';
 import type { SessionUser } from '../../common/types/request-context.js';
-import { StorageService, type UploadedFileDto } from './storage.service.js';
+import {
+  assertOwnedStorageKey,
+  StorageService,
+  type UploadedFileDto,
+} from './storage.service.js';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+const ONE_MINUTE_MS = 60_000;
+const ALLOWED_INLINE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
 
 /**
  * Detects raster image type from magic bytes (never trusting client MIME headers).
@@ -61,26 +78,15 @@ export function detectRasterImageMime(buffer: Buffer): string | null {
   return null;
 }
 
-function assertOwnedStorageKey(userId: string, rawKey: string): string {
-  const key = rawKey.replace(/^\/+/, '');
-  if (
-    !key ||
-    key.includes('..') ||
-    key.includes('\\') ||
-    key.includes('\0') ||
-    !key.startsWith(`uploads/${userId}/`)
-  ) {
-    throw new NotFoundException('Không tìm thấy tệp tin trên lưu trữ.');
-  }
-  return key;
-}
-
 @ApiTags('storage')
 @Controller('storage')
 export class StorageController {
+  private readonly logger = new Logger(StorageController.name);
+
   constructor(private readonly storageService: StorageService) {}
 
   @Post('upload')
+  @Throttle({ default: { limit: 30, ttl: ONE_MINUTE_MS } })
   @ApiOperation({ summary: 'Upload an image to Cloudflare R2' })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
@@ -96,16 +102,22 @@ export class StorageController {
     @UploadedFile() file: UploadedFileDto,
   ) {
     if (!file) {
-      throw new BadRequestException('Vui lòng chọn file ảnh để tải lên.');
+      throw badRequest('Please select an image file to upload.');
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      throw new BadRequestException('Kích thước ảnh không được vượt quá 10MB.');
+      throw new AppException(
+        ErrorCode.PayloadTooLarge,
+        'Image size must not exceed 10MB.',
+        HttpStatus.PAYLOAD_TOO_LARGE,
+      );
     }
 
     const detectedMime = detectRasterImageMime(file.buffer);
     if (!detectedMime) {
-      throw new UnsupportedMediaTypeException(
-        'Định dạng ảnh không hợp lệ. Chỉ chấp nhận JPG, PNG, WEBP hoặc GIF.',
+      throw new AppException(
+        ErrorCode.UnsupportedMediaType,
+        'Unsupported image format. Only JPG, PNG, WEBP, or GIF images are allowed.',
+        HttpStatus.UNSUPPORTED_MEDIA_TYPE,
       );
     }
 
@@ -134,7 +146,7 @@ export class StorageController {
     try {
       rawKey = decodeURIComponent(rawKey);
     } catch {
-      throw new BadRequestException('Key file không hợp lệ.');
+      throw badRequest('Invalid file key.');
     }
 
     const key = assertOwnedStorageKey(user.id, rawKey);
@@ -142,13 +154,36 @@ export class StorageController {
     const { stream, contentType, contentLength } =
       await this.storageService.getFileStream(user.id, key);
 
-    res.setHeader('Content-Type', contentType);
+    const normalizedMime =
+      contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (ALLOWED_INLINE_MIMES.has(normalizedMime)) {
+      res.setHeader('Content-Type', normalizedMime);
+    } else {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment');
+    }
     if (contentLength) {
       res.setHeader('Content-Length', contentLength);
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+
+    stream.on('error', (err) => {
+      this.logger.warn(`R2 stream error for ${key}: ${describeError(err)}`);
+      if (!res.headersSent) {
+        res.status(502).end();
+      } else {
+        res.destroy();
+      }
+    });
+    res.on('close', () => {
+      if (!stream.destroyed) {
+        stream.destroy();
+      }
+    });
+
     stream.pipe(res);
   }
 
@@ -161,9 +196,7 @@ export class StorageController {
   ) {
     const raw = keyParam || urlParam;
     if (!raw) {
-      throw new BadRequestException(
-        'Vui lòng cung cấp key hoặc url tệp tin cần xóa.',
-      );
+      throw badRequest('Please provide a file key or url to delete.');
     }
     const extracted = this.storageService.extractKeyFromUrl(raw) || raw;
     const key = assertOwnedStorageKey(user.id, extracted);

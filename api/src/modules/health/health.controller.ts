@@ -5,7 +5,7 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import {
   HealthCheck,
   HealthCheckService,
@@ -21,7 +21,6 @@ interface LivenessResponse {
 }
 
 @ApiTags('health')
-@SkipThrottle()
 @Controller('health')
 export class HealthController {
   constructor(
@@ -32,6 +31,7 @@ export class HealthController {
   ) {}
 
   @Public()
+  @SkipThrottle()
   @Get('live')
   @ApiOperation({ summary: 'Liveness: the process is running' })
   @ApiOkResponse({
@@ -44,6 +44,7 @@ export class HealthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('ready')
   @HealthCheck()
   @ApiOperation({

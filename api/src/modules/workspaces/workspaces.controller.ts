@@ -11,6 +11,7 @@ import {
   Post,
 } from '@nestjs/common';
 import {
+  ApiCreatedResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
@@ -23,10 +24,7 @@ import {
   toWorkspaceResponse,
   WorkspaceResponseDto,
 } from './dto/workspace.response.js';
-import {
-  CreateWorkspaceDto,
-  UpdateWorkspaceDto,
-} from './dto/workspace.dto.js';
+import { CreateWorkspaceDto, UpdateWorkspaceDto } from './dto/workspace.dto.js';
 
 @ApiTags('workspaces')
 @Controller('workspaces')
@@ -34,7 +32,7 @@ export class WorkspacesController {
   constructor(private readonly workspacesService: WorkspacesService) {}
 
   @Get()
-  @ApiOperation({ summary: "List all workspaces owned by the user" })
+  @ApiOperation({ summary: 'List all workspaces owned by the user' })
   @ApiOkResponse({ type: [WorkspaceResponseDto] })
   async list(
     @CurrentUser() user: SessionUser,
@@ -44,7 +42,7 @@ export class WorkspacesController {
   }
 
   @Get('current')
-  @ApiOperation({ summary: "The active workspace for this session" })
+  @ApiOperation({ summary: 'The active workspace for this session' })
   @ApiOkResponse({ type: WorkspaceResponseDto })
   async current(
     @CurrentUser() user: SessionUser,
@@ -57,8 +55,8 @@ export class WorkspacesController {
   }
 
   @Post()
-  @ApiOperation({ summary: "Create a new workspace" })
-  @ApiOkResponse({ type: WorkspaceResponseDto })
+  @ApiOperation({ summary: 'Create a new workspace' })
+  @ApiCreatedResponse({ type: WorkspaceResponseDto })
   async create(
     @CurrentUser() user: SessionUser,
     @Body() dto: CreateWorkspaceDto,
@@ -68,7 +66,7 @@ export class WorkspacesController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: "Update workspace name" })
+  @ApiOperation({ summary: 'Update workspace name' })
   @ApiOkResponse({ type: WorkspaceResponseDto })
   async update(
     @CurrentUser() user: SessionUser,
@@ -81,7 +79,7 @@ export class WorkspacesController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: "Delete a workspace" })
+  @ApiOperation({ summary: 'Delete a workspace' })
   @ApiNoContentResponse()
   async delete(
     @CurrentUser() user: SessionUser,

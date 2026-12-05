@@ -8,7 +8,10 @@ export class ChecklistItemResponseDto {
   @ApiProperty({ example: 'Draft the outline' })
   text!: string;
 
-  @ApiPropertyOptional({ nullable: true, example: 'https://r2.example.com/item.png' })
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'https://r2.example.com/item.png',
+  })
   imageUrl!: string | null;
 
   @ApiProperty({ example: false })

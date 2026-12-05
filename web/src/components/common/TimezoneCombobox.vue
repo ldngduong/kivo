@@ -65,7 +65,7 @@ function handleSelect(tzValue: string) {
       </Button>
     </PopoverTrigger>
 
-    <PopoverContent class="w-[--reka-popper-anchor-width] min-w-[340px] p-0" align="start">
+    <PopoverContent class="w-(--reka-popper-anchor-width) min-w-[260px] max-w-[calc(100vw-2rem)] p-0" align="start">
       <Command>
         <CommandInput :placeholder="t('timezone.searchPlaceholder')" />
         <CommandEmpty>{{ t('timezone.empty') }}</CommandEmpty>

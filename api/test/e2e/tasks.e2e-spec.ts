@@ -461,7 +461,9 @@ describe('Tasks, columns, checklists and labels', () => {
     const activeA = await createTask('Active A');
     const activeB = await createTask('Active B');
 
-    const archRes = await client().post(`/api/v1/tasks/${archivedTask.id}/archive`);
+    const archRes = await client().post(
+      `/api/v1/tasks/${archivedTask.id}/archive`,
+    );
     expect(archRes.status).toBe(200);
 
     const moved = await client()

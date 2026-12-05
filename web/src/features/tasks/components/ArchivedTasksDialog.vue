@@ -34,7 +34,7 @@ const emit = defineEmits<{
   'update:open': [value: boolean]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const searchQuery = ref('')
 const debouncedSearch = refDebounced(searchQuery, 350)
@@ -52,7 +52,9 @@ const queryParams = computed<TasksQueryParams>(() => ({
   limit: 100,
 }))
 
-const { data: response, isLoading } = useTasks(queryParams)
+const { data: response, isLoading } = useTasks(queryParams, {
+  enabled: computed(() => props.open && Boolean(props.boardId)),
+})
 const archivedTasks = computed<TaskDto[]>(() => response.value?.data || [])
 const archivedMeta = computed(() => response.value?.meta)
 
@@ -73,7 +75,7 @@ function formatDate(dateStr?: string | null) {
   if (!dateStr) return ''
   try {
     const d = new Date(dateStr)
-    return d.toLocaleDateString(undefined, {
+    return d.toLocaleDateString(locale.value === 'vi' ? 'vi-VN' : 'en-US', {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
@@ -86,7 +88,7 @@ function formatDate(dateStr?: string | null) {
 
 <template>
   <Dialog :open="open" @update:open="(val) => emit('update:open', val)">
-    <DialogContent class="max-w-2xl w-[92vw] max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden rounded-lg select-none shadow-xl border-border/60">
+    <DialogContent class="sm:max-w-2xl w-[92vw] max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden rounded-lg select-none shadow-xl border-border/60">
       <!-- Header -->
       <DialogHeader class="p-5 pb-3 border-b border-border/40">
         <div class="flex items-center gap-3">

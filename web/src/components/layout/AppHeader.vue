@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Menu,
   Search,
+  Inbox,
   LogOut,
   Settings as SettingsIcon,
   Sun,
@@ -25,6 +26,8 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 
 import { useAuthStore } from '@/stores/auth.store'
 import { useUiStore } from '@/stores/ui.store'
+import { useWorkspaceStore } from '@/stores/workspace.store'
+import { queryClient } from '@/app/providers/query-client'
 import { logoutApi } from '@/features/auth/api/auth.api'
 
 defineEmits<{
@@ -35,6 +38,7 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const uiStore = useUiStore()
+const workspaceStore = useWorkspaceStore()
 const { t, locale } = useI18n()
 
 // Đảm bảo locale của vue-i18n đồng bộ với uiStore
@@ -47,8 +51,11 @@ function switchLanguage(lang: 'vi' | 'en') {
 
 const pageTitle = computed(() => {
   const routeName = route.name as string
+  if (routeName === 'today') return t('nav.today')
   if (routeName === 'tasks') return t('nav.tasks')
   if (routeName === 'bookmarks') return t('nav.bookmarks')
+  if (routeName === 'reminders') return t('nav.reminders')
+  if (routeName === 'notes') return t('nav.notes')
   if (routeName === 'settings') return t('nav.settings')
   return (route.meta.title as string) || 'Workspace'
 })
@@ -71,6 +78,8 @@ async function handleLogout() {
     console.error('Lỗi khi đăng xuất:', err)
   } finally {
     authStore.clearAuth()
+    workspaceStore.reset()
+    queryClient.clear()
     await router.replace('/login')
   }
 }
@@ -96,6 +105,18 @@ async function handleLogout() {
 
     <!-- Bên phải: Tìm kiếm, Chuyển ngôn ngữ, Dark/Light mode, User Profile -->
     <div class="flex items-center gap-2 sm:gap-3">
+      <!-- Nút Quick Capture Inbox (Alt+N) -->
+      <Button
+        variant="ghost"
+        size="icon"
+        class="h-8 w-8 text-muted-foreground hover:text-foreground"
+        :title="`${t('inbox.title')} (Alt+N)`"
+        @click="uiStore.toggleInbox()"
+      >
+        <Inbox class="h-4 w-4" />
+        <span class="sr-only">{{ t('inbox.title') }}</span>
+      </Button>
+
       <!-- Nút Search trên mobile -->
       <Button
         variant="ghost"

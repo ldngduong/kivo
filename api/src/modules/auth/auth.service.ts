@@ -27,6 +27,16 @@ import {
   RefreshTokenReuseError,
 } from './refresh-token.service.js';
 
+export class ConcurrentRefreshException extends AppException {
+  constructor() {
+    super(
+      ErrorCode.Unauthenticated,
+      'Your session is being refreshed. Please retry.',
+      HttpStatus.UNAUTHORIZED,
+    );
+  }
+}
+
 export interface IssuedSession {
   token: string;
   refreshToken: string;
@@ -95,6 +105,13 @@ export class AuthService implements OnModuleInit {
     input: SetupInput,
     meta: CreateSessionMeta,
   ): Promise<IssuedSession> {
+    if (await this.isInstalled()) {
+      throw conflict(
+        'This instance is already installed. Sign in instead.',
+        ErrorCode.InstallCompleted,
+      );
+    }
+
     const expectedToken = this.config.installToken;
     if (expectedToken) {
       const supplied = input.setupToken?.trim() ?? '';
@@ -170,7 +187,8 @@ export class AuthService implements OnModuleInit {
     userId: string,
     currentPassword: string,
     newPassword: string,
-  ): Promise<void> {
+    meta: CreateSessionMeta = {},
+  ): Promise<IssuedSession> {
     const user = await this.usersService.findById(userId);
     if (!user) {
       throw notFound('Account not found');
@@ -192,7 +210,9 @@ export class AuthService implements OnModuleInit {
       user.id,
       await this.passwordHasher.hash(newPassword),
     );
+    await this.refreshTokens.revokeUserBefore(user.id, Date.now());
     this.logger.log(`Password changed for ${user.email}`);
+    return this.establishSession(user, meta);
   }
 
   /**
@@ -215,6 +235,9 @@ export class AuthService implements OnModuleInit {
       throw error;
     }
     if (!consumed) {
+      if (await this.refreshTokens.isInConcurrentGraceWindow(refreshToken)) {
+        throw new ConcurrentRefreshException();
+      }
       throw unauthenticated('Your session has expired. Please sign in again.');
     }
 
@@ -223,10 +246,13 @@ export class AuthService implements OnModuleInit {
       throw unauthenticated('Your account is no longer available.');
     }
 
-    const session = await this.sessions.create(consumed.userId, meta);
     const issued = await this.refreshTokens.issue(consumed.userId, {
       familyId: consumed.familyId,
       familyExpiresAt: consumed.familyExpiresAt,
+    });
+    const session = await this.sessions.create(consumed.userId, {
+      ...meta,
+      familyId: issued.familyId,
     });
 
     return {
@@ -250,8 +276,14 @@ export class AuthService implements OnModuleInit {
   }
 
   /** Loads the owner behind a session; the guard turns `null` into a 401. */
-  async loadSessionUser(userId: string, requestedWorkspaceId?: string): Promise<SessionUser | null> {
-    return this.usersService.findAuthenticatedUser(userId, requestedWorkspaceId);
+  async loadSessionUser(
+    userId: string,
+    requestedWorkspaceId?: string,
+  ): Promise<SessionUser | null> {
+    return this.usersService.findAuthenticatedUser(
+      userId,
+      requestedWorkspaceId,
+    );
   }
 
   async requireUser(userId: string): Promise<UserWithWorkspace> {
@@ -266,8 +298,11 @@ export class AuthService implements OnModuleInit {
     user: UserWithWorkspace,
     meta: CreateSessionMeta,
   ): Promise<IssuedSession> {
-    const session = await this.sessions.create(user.id, meta);
     const refresh = await this.refreshTokens.issue(user.id);
+    const session = await this.sessions.create(user.id, {
+      ...meta,
+      familyId: refresh.familyId,
+    });
     return {
       token: session.token,
       refreshToken: refresh.token,

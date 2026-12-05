@@ -24,40 +24,54 @@ datasource db {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           String   @id @db.Uuid
+  id                    String   @id @db.Uuid
   /// Login identifier. Normalised to lower case by the API.
-  email        String   @unique
+  email                 String   @unique
   /// scrypt hash (`scrypt$ln=…,r=…,p=…$salt$key`). Nullable only for rows
   /// created before local authentication existed; such a row cannot log in.
-  passwordHash String?
-  displayName  String
-  timezone     String   @default("UTC")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  passwordHash          String?
+  displayName           String
+  timezone              String   @default("UTC")
+  preferredLocale       String   @default("vi")
+  calendarFeedTokenHash String?  @unique
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
-  workspaces       Workspace[]
-  channels         NotificationChannel[]
-  providerSettings UserProviderSettings?
+  workspaces           Workspace[]
+  channels             NotificationChannel[]
+  providerSettings     UserProviderSettings?
+  personalAccessTokens PersonalAccessToken[]
+  attachments          Attachment[]
 }
 
-/// Per-user delivery provider credentials (Resend, Telegram). Values are
-/// encrypted with AES-256-GCM; the environment only supplies instance-wide
-/// fallbacks for self-hosters who do not want to configure them per account.
+/// Per-user delivery provider credentials (Resend, R2, Firecrawl, optional AI).
+/// Values are encrypted with AES-256-GCM; the environment only supplies
+/// instance-wide fallbacks for self-hosters who do not want per-account config.
 model UserProviderSettings {
-  userId                  String   @id @db.Uuid
-  resendApiKeyEncrypted   String?
-  mailFrom                String?
-  notificationEmail       String?
-  telegramBotTokenEncrypted String?
-  r2AccountIdEncrypted    String?
-  r2AccessKeyIdEncrypted  String?
+  userId                     String    @id @db.Uuid
+  resendApiKeyEncrypted      String?
+  mailFrom                   String?
+  notificationEmail          String?
+  telegramBotTokenEncrypted  String?
+  r2AccountIdEncrypted       String?
+  r2AccessKeyIdEncrypted     String?
   r2SecretAccessKeyEncrypted String?
-  r2Bucket                String?
-  r2PublicBaseUrl         String?
-  firecrawlApiKeyEncrypted String?
-  firecrawlApiUrl         String?
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  r2Bucket                   String?
+  r2PublicBaseUrl            String?
+  firecrawlApiKeyEncrypted   String?
+  firecrawlApiUrl            String?
+  aiProvider                 String?
+  aiApiKeyEncrypted          String?
+  aiBaseUrl                  String?
+  aiModel                    String?
+  aiEnabled                  Boolean   @default(false)
+  backupEnabled              Boolean   @default(false)
+  backupKeepLast             Int       @default(14)
+  lastBackupAt               DateTime?
+  lastBackupKey              String?
+  lastBackupError            String?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -70,7 +84,7 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner       User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner       User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   boards      Board[]
   tasks       Task[]
   labels      Label[]
@@ -78,6 +92,10 @@ model Workspace {
   collections BookmarkCollection[]
   tags        Tag[]
   reminders   Reminder[]
+  notes       Note[]
+  inboxItems  InboxItem[]
+  attachments Attachment[]
+  embeddings  Embedding[]
 
   @@index([ownerId])
 }
@@ -102,12 +120,13 @@ model Board {
 }
 
 model BoardColumn {
-  id        String   @id @db.Uuid
-  boardId   String   @db.Uuid
-  name      String
-  position  Int
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @db.Uuid
+  boardId      String   @db.Uuid
+  name         String
+  position     Int
+  isDoneColumn Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   board Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
   tasks Task[]
@@ -123,27 +142,32 @@ enum TaskPriority {
 }
 
 model Task {
-  id          String       @id @db.Uuid
-  workspaceId String       @db.Uuid
-  boardId     String       @db.Uuid
-  columnId    String       @db.Uuid
-  title       String
-  description String?
-  imageUrl    String?
-  priority    TaskPriority @default(MEDIUM)
-  position    Int
-  dueAt       DateTime?
-  completedAt DateTime?
-  archivedAt  DateTime?
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id               String       @id @db.Uuid
+  workspaceId      String       @db.Uuid
+  boardId          String       @db.Uuid
+  columnId         String       @db.Uuid
+  title            String
+  description      String?
+  imageUrl         String?
+  priority         TaskPriority @default(MEDIUM)
+  position         Int
+  startAt          DateTime?
+  dueAt            DateTime?
+  recurrenceRule   String?
+  recurrenceAnchor String?
+  completedAt      DateTime?
+  archivedAt       DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
-  workspace  Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  board      Board           @relation(fields: [boardId], references: [id], onDelete: Cascade)
-  column     BoardColumn     @relation(fields: [columnId], references: [id], onDelete: Cascade)
-  checklist  ChecklistItem[]
-  labels     TaskLabel[]
-  bookmarks  TaskBookmark[]
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  board       Board           @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  column      BoardColumn     @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  checklist   ChecklistItem[]
+  labels      TaskLabel[]
+  bookmarks   TaskBookmark[]
+  notes       TaskNote[]
+  attachments Attachment[]
 
   @@index([columnId, position])
   @@index([workspaceId, dueAt])
@@ -209,31 +233,50 @@ enum BookmarkPreviewStatus {
 }
 
 model Bookmark {
-  id           String               @id @db.Uuid
-  workspaceId  String               @db.Uuid
-  collectionId String?              @db.Uuid
-  url          String
-  title        String?
-  description  String?
-  imageUrl     String?
-  faviconUrl   String?
+  id            String                @id @db.Uuid
+  workspaceId   String                @db.Uuid
+  collectionId  String?               @db.Uuid
+  url           String
+  title         String?
+  description   String?
+  imageUrl      String?
+  faviconUrl    String?
   previewStatus BookmarkPreviewStatus @default(PENDING)
   previewError  String?
   lastPreviewAt DateTime?
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
+  isRead        Boolean               @default(false)
+  isFavorite    Boolean               @default(false)
+  aiSummary     String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
 
   workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   collection BookmarkCollection? @relation(fields: [collectionId], references: [id], onDelete: SetNull)
   tags       BookmarkTag[]
   tasks      TaskBookmark[]
+  snapshot   BookmarkSnapshot?
+  notes      NoteBookmark[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, collectionId])
+  @@index([workspaceId, isRead])
+  @@index([workspaceId, isFavorite])
   // Trigram indexes power `ILIKE '%term%'` search over bookmark text and URL.
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin)
   @@index([description(ops: raw("gin_trgm_ops"))], type: Gin)
   @@index([url(ops: raw("gin_trgm_ops"))], type: Gin)
+}
+
+model BookmarkSnapshot {
+  bookmarkId      String   @id @db.Uuid
+  markdownContent String?
+  contentText     String?
+  wordCount       Int?
+  readingMinutes  Int?
+  capturedAt      DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  bookmark Bookmark @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
 }
 
 model BookmarkCollection {
@@ -260,6 +303,7 @@ model Tag {
 
   workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   bookmarks BookmarkTag[]
+  notes     NoteTag[]
 
   @@unique([workspaceId, name])
 }
@@ -311,26 +355,30 @@ enum ReminderStatus {
 /// workspace; there is deliberately no foreign key, so deleting a task or
 /// bookmark cancels its reminders explicitly instead of cascading silently.
 model Reminder {
-  id          String             @id @db.Uuid
-  workspaceId String             @db.Uuid
-  title       String
-  targetType  ReminderTargetType
-  targetId    String?            @db.Uuid
+  id               String             @id @db.Uuid
+  workspaceId      String             @db.Uuid
+  title            String
+  targetType       ReminderTargetType
+  targetId         String?            @db.Uuid
   /// UTC instant the reminder is due.
-  scheduledAt DateTime
+  scheduledAt      DateTime
   /// IANA timezone the user picked the local time in.
-  timezone    String
-  status      ReminderStatus     @default(PENDING)
-  isAutoDue   Boolean            @default(false)
-  lastError   String?
-  sentAt      DateTime?
-  cancelledAt DateTime?
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
+  timezone         String
+  status           ReminderStatus     @default(PENDING)
+  isAutoDue        Boolean            @default(false)
+  recurrenceRule   String?
+  recurrenceEndAt  DateTime?
+  parentReminderId String?            @db.Uuid
+  lastError        String?
+  sentAt           DateTime?
+  cancelledAt      DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   workspace  Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   deliveries NotificationDelivery[]
 
+  @@unique([parentReminderId, scheduledAt])
   @@index([status, scheduledAt])
   @@index([workspaceId, scheduledAt])
   @@index([workspaceId, targetType, targetId, status])
@@ -385,4 +433,168 @@ model NotificationDelivery {
 
   @@index([reminderId])
   @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Notes & Universal Quick-Capture Inbox
+// ---------------------------------------------------------------------------
+
+model Note {
+  id          String    @id @db.Uuid
+  workspaceId String    @db.Uuid
+  title       String
+  content     String    @default("")
+  isPinned    Boolean   @default(false)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tags        NoteTag[]
+  tasks       TaskNote[]
+  bookmarks   NoteBookmark[]
+  attachments Attachment[]
+
+  @@index([workspaceId, isPinned, updatedAt])
+  @@index([workspaceId, archivedAt])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([content(ops: raw("gin_trgm_ops"))], type: Gin)
+}
+
+model NoteTag {
+  noteId String @db.Uuid
+  tagId  String @db.Uuid
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, tagId])
+  @@index([tagId])
+}
+
+model TaskNote {
+  taskId    String   @db.Uuid
+  noteId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, noteId])
+  @@index([noteId])
+}
+
+model NoteBookmark {
+  noteId     String   @db.Uuid
+  bookmarkId String   @db.Uuid
+  createdAt  DateTime @default(now())
+
+  note     Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  bookmark Bookmark @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, bookmarkId])
+  @@index([bookmarkId])
+}
+
+enum InboxSource {
+  WEB
+  CLIPPER
+  API
+}
+
+enum InboxConvertTarget {
+  TASK
+  BOOKMARK
+  NOTE
+}
+
+model InboxItem {
+  id            String              @id @db.Uuid
+  workspaceId   String              @db.Uuid
+  content       String
+  url           String?
+  source        InboxSource         @default(WEB)
+  processedAt   DateTime?
+  convertedType InboxConvertTarget?
+  convertedId   String?             @db.Uuid
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, processedAt, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// File Attachments (R2)
+// ---------------------------------------------------------------------------
+
+model Attachment {
+  id          String   @id @db.Uuid
+  workspaceId String   @db.Uuid
+  ownerId     String   @db.Uuid
+  taskId      String?  @db.Uuid
+  noteId      String?  @db.Uuid
+  r2Key       String   @unique
+  filename    String
+  mimeType    String
+  sizeBytes   Int
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  task      Task?     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  note      Note?     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, taskId])
+  @@index([workspaceId, noteId])
+  @@index([ownerId])
+}
+
+// ---------------------------------------------------------------------------
+// Personal Access Tokens (PATs)
+// ---------------------------------------------------------------------------
+
+model PersonalAccessToken {
+  id                 String    @id @db.Uuid
+  userId             String    @db.Uuid
+  name               String
+  tokenPrefix        String
+  tokenHash          String    @unique
+  scopes             String[]
+  defaultWorkspaceId String?   @db.Uuid
+  lastUsedAt         DateTime?
+  expiresAt          DateTime?
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Optional AI Embeddings (native PostgreSQL Float[] — no pgvector required)
+// ---------------------------------------------------------------------------
+
+enum EmbeddingEntityType {
+  TASK
+  BOOKMARK
+  NOTE
+}
+
+model Embedding {
+  id          String              @id @db.Uuid
+  workspaceId String              @db.Uuid
+  entityType  EmbeddingEntityType
+  entityId    String              @db.Uuid
+  model       String
+  contentHash String
+  vector      Float[]
+  updatedAt   DateTime            @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([entityType, entityId])
+  @@index([workspaceId, entityType])
 }

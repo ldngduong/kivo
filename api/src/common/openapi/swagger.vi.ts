@@ -50,12 +50,32 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   labels: 'Nhãn công việc dùng chung trong workspace.',
   bookmarks: 'Bookmark, tag và bản xem trước metadata (chống SSRF).',
   'bookmark-collections': 'Bộ sưu tập bookmark.',
+  tags: 'Danh sách thẻ (tags) kèm số lượng sử dụng trong workspace.',
   reminders: 'Nhắc nhở theo múi giờ địa phương, lịch sử gửi và huỷ.',
   'notification-channels':
     'Kênh nhận thông báo Telegram/Email và xác minh chat.',
   settings: 'Cấu hình nhà cung cấp gửi (Resend, R2, Firecrawl) theo tài khoản.',
   storage: 'Tải lên, đọc và xoá ảnh bìa công việc trên Cloudflare R2.',
-  search: 'Tìm kiếm toàn cục công việc và bookmark.',
+  attachments:
+    'Tệp đính kèm đa định dạng (PDF, Markdown, TXT, ZIP, ảnh) cho công việc và ghi chú.',
+  agenda:
+    'Tổng hợp công việc quá hạn, hôm nay, sắp tới và nhắc nhở xuyên suốt mọi workspace.',
+  calendar:
+    'Cấp/thu hồi link lịch cá nhân (.ics) chỉ đọc cho Google/Apple Calendar.',
+  notes:
+    'Ghi chú Markdown thuộc workspace, hỗ trợ ghim, thẻ và liên kết công việc/bookmark.',
+  inbox:
+    'Hộp thư ghi nhanh (Quick-Capture Inbox) và chuyển đổi sang công việc, bookmark hoặc ghi chú.',
+  tokens:
+    'Quản lý Personal Access Tokens (PAT) có phạm vi quyền cho tiện ích mở rộng và CLI.',
+  capture:
+    'Thu thập nhanh bookmark có chống trùng lặp URL cho Browser Clipper và Bookmarklet.',
+  events:
+    'Luồng sự kiện thời gian thực (Server-Sent Events) đồng bộ đa thiết bị.',
+  'data-portability':
+    'Xuất dữ liệu JSON/Markdown ZIP, nhập bookmark HTML/CSV và sao lưu mã hoá tự động lên R2.',
+  ai: 'Tính năng AI tùy chọn (BYOK): tóm tắt bookmark, gợi ý checklist và tìm kiếm ngữ nghĩa.',
+  search: 'Tìm kiếm toàn cục công việc, bookmark, nhắc nhở và ghi chú.',
   health: 'Kiểm tra tiến trình còn sống và các phụ thuộc đã sẵn sàng.',
 };
 
@@ -133,8 +153,7 @@ export const OPERATION_DOCS: Record<string, VietnameseOperationDoc> = {
   },
   Workspaces_create: {
     summary: 'Tạo workspace mới',
-    description:
-      'Tạo thêm một workspace độc lập kèm bảng Kanban mặc định.',
+    description: 'Tạo thêm một workspace độc lập kèm bảng Kanban mặc định.',
     auth: 'session',
   },
   Workspaces_update: {
@@ -339,6 +358,18 @@ export const OPERATION_DOCS: Record<string, VietnameseOperationDoc> = {
       'Đặt lại `previewStatus` về `PENDING` và xếp hàng tải lại metadata; trả `202` kèm bookmark ngay (không chờ tải xong). Nếu URL đang bị chặn/không phải HTML, trạng thái sẽ chuyển `FAILED` kèm `previewError` (đã lược bỏ thông tin nhạy cảm).',
     auth: 'session',
   },
+  Bookmarks_reader: {
+    summary: 'Đọc bản lưu ngoại tuyến (Reader View) của bookmark',
+    description:
+      'Trả nội dung Markdown, văn bản thuần, số từ, thời gian đọc ước tính và tóm tắt AI (nếu có) đã chụp của bookmark.',
+    auth: 'session',
+  },
+  Bookmarks_captureSnapshot: {
+    summary: 'Chụp hoặc làm mới bản lưu ngoại tuyến của bookmark',
+    description:
+      'Trích xuất lại nội dung bài viết qua Firecrawl (nếu đã cấu hình) hoặc trình trích xuất HTML cục bộ để lưu làm snapshot đọc ngoại tuyến và phục vụ tìm kiếm toàn văn.',
+    auth: 'session',
+  },
 
   // ------------------------------------------------------------- collections
   Collections_list: {
@@ -395,6 +426,12 @@ export const OPERATION_DOCS: Record<string, VietnameseOperationDoc> = {
     summary: 'Lịch sử gửi của nhắc nhở',
     description:
       'Trả từng lần gửi theo kênh: `channelType`, `status` (`PENDING | SENT | FAILED | SKIPPED`), `attemptCount`, `lastError` (đã lược bỏ bí mật), `sentAt`. Một nhắc nhở có thể có nhiều dòng (mỗi kênh một dòng).',
+    auth: 'session',
+  },
+  Reminders_snooze: {
+    summary: 'Hoãn (Snooze) nhắc nhở',
+    description:
+      'Dời lịch nhắc nhở đang chờ (`PENDING`) hoặc tạo bản nhắc mới cho nhắc nhở đã gửi (`SENT`/`FAILED`) theo preset (`15m`, `1h`, `3h`, `tomorrow_morning`) hoặc thời gian tùy chọn (`custom`).',
     auth: 'session',
   },
 
@@ -494,11 +531,249 @@ export const OPERATION_DOCS: Record<string, VietnameseOperationDoc> = {
     auth: 'session',
   },
 
-  // ----------------------------------------------------------------- search
-  Search_search: {
-    summary: 'Tìm kiếm công việc và bookmark',
+  // ------------------------------------------------------------- attachments
+  Attachments_list: {
+    summary: 'Danh sách tệp đính kèm theo công việc hoặc ghi chú',
     description:
-      'Tìm không phân biệt hoa thường trên tiêu đề/mô tả công việc và tiêu đề/mô tả/URL bookmark. `type` = `all | tasks | bookmarks`; `limit` 1–50. Trả `{ query, tasks, bookmarks }`.',
+      'Trả danh sách tệp đính kèm đã tải lên R2 cho `taskId` hoặc `noteId`.',
+    auth: 'session',
+  },
+  Attachments_upload: {
+    summary: 'Tải lên tệp đính kèm đa định dạng',
+    description:
+      'Cho phép tải lên ảnh raster, PDF, Markdown, TXT, CSV, JSON, YAML, ZIP (tối đa 20 MB) gắn với `taskId` hoặc `noteId`.',
+    auth: 'session',
+  },
+  Attachments_download: {
+    summary: 'Tải xuống tệp đính kèm',
+    description:
+      'Đọc luồng tệp đính kèm từ R2 với header an toàn (`nosniff`, `CSP sandbox`, `Content-Disposition`).',
+    auth: 'session',
+  },
+  Attachments_remove: {
+    summary: 'Xoá tệp đính kèm',
+    description:
+      'Xoá bản ghi đính kèm trong database và đối tượng tương ứng trên Cloudflare R2.',
+    auth: 'session',
+  },
+
+  // ------------------------------------------------------------------ agenda
+  Agenda_getAgenda: {
+    summary: 'Tổng hợp Lịch trình hôm nay & sắp tới xuyên workspace',
+    description:
+      'Trả về công việc quá hạn, hôm nay, 7 ngày tới và nhắc nhở đang chờ trên toàn bộ workspace của chủ sở hữu theo múi giờ cá nhân.',
+    auth: 'session',
+  },
+
+  // ---------------------------------------------------------------- calendar
+  Calendar_getFeedSettings: {
+    summary: 'Trạng thái link lịch cá nhân (.ics)',
+    description:
+      'Cho biết tài khoản đã bật token đăng ký lịch `.ics` hay chưa.',
+    auth: 'session',
+  },
+  Calendar_generateFeedToken: {
+    summary: 'Tạo mới hoặc xoay vòng link lịch cá nhân (.ics)',
+    description:
+      'Sinh token ngẫu nhiên 256-bit (chỉ lưu bản băm SHA-256 trong database) và trả URL `.ics` đầy đủ một lần duy nhất.',
+    auth: 'session',
+  },
+  Calendar_revokeFeedToken: {
+    summary: 'Thu hồi link lịch cá nhân (.ics)',
+    description: 'Vô hiệu hóa ngay lập tức token lịch `.ics` hiện tại.',
+    auth: 'session',
+  },
+  Calendar_getFeed: {
+    summary: 'Xuất lịch cá nhân định dạng RFC 5545 (.ics)',
+    description:
+      '**Công khai qua token bí mật.** Trả tệp `text/calendar` chứa các công việc chưa hoàn thành có hạn chót và nhắc nhở đang chờ.',
+    auth: 'public',
+  },
+
+  // ------------------------------------------------------------------- notes
+  Notes_list: {
+    summary: 'Danh sách ghi chú Markdown (lọc + phân trang)',
+    description:
+      'Lọc theo từ khóa `search`, thẻ `tag`, trạng thái ghim `pinned` và lưu trữ `archived`.',
+    auth: 'session',
+  },
+  Notes_create: {
+    summary: 'Tạo ghi chú Markdown mới',
+    description:
+      'Tạo ghi chú kèm thẻ và liên kết tùy chọn tới công việc hoặc bookmark trong cùng workspace.',
+    auth: 'session',
+  },
+  Notes_get: {
+    summary: 'Chi tiết một ghi chú',
+    description:
+      'Trả nội dung Markdown, thẻ và danh sách công việc/bookmark liên kết.',
+    auth: 'session',
+  },
+  Notes_update: {
+    summary: 'Cập nhật ghi chú Markdown',
+    description:
+      'Cập nhật tiêu đề, nội dung, trạng thái ghim, thẻ và liên kết. Hỗ trợ `expectedUpdatedAt` để phát hiện xung đột ghi đè (`409 CONFLICT`).',
+    auth: 'session',
+  },
+  Notes_remove: {
+    summary: 'Xoá vĩnh viễn ghi chú',
+    description:
+      'Xoá ghi chú và các liên kết thẻ/công việc/bookmark của ghi chú đó.',
+    auth: 'session',
+  },
+  Notes_archive: {
+    summary: 'Lưu trữ ghi chú',
+    description: 'Chuyển ghi chú vào kho lưu trữ và bỏ ghim.',
+    auth: 'session',
+  },
+  Notes_restore: {
+    summary: 'Khôi phục ghi chú đã lưu trữ',
+    description: 'Đưa ghi chú trở lại danh sách hoạt động.',
+    auth: 'session',
+  },
+
+  // ------------------------------------------------------------------- inbox
+  Inbox_list: {
+    summary: 'Danh sách mục Hộp thư ghi nhanh (Inbox)',
+    description:
+      'Trả các mục ghi nhanh theo trạng thái `unprocessed | processed | all`.',
+    auth: 'session',
+  },
+  Inbox_create: {
+    summary: 'Ghi nhanh vào Hộp thư (Quick Capture)',
+    description: 'Lưu nhanh văn bản hoặc URL vào Inbox để phân loại sau.',
+    auth: 'session',
+  },
+  Inbox_remove: {
+    summary: 'Xoá mục Hộp thư ghi nhanh',
+    description: 'Xoá vĩnh viễn một mục khỏi Inbox.',
+    auth: 'session',
+  },
+  Inbox_convert: {
+    summary: 'Chuyển đổi mục Inbox thành Công việc, Bookmark hoặc Ghi chú',
+    description:
+      'Tạo thực thể đích (`TASK | BOOKMARK | NOTE`) và đánh dấu mục Inbox đã xử lý kèm liên kết tới ID mới tạo.',
+    auth: 'session',
+  },
+
+  // ---------------------------------------------------------------- sessions
+  Auth_listSessions: {
+    summary: 'Danh sách phiên đăng nhập đang hoạt động',
+    description:
+      'Liệt kê toàn bộ phiên đang sống của tài khoản kèm IP, User-Agent, lần hoạt động gần nhất và cờ `isCurrent`.',
+    auth: 'session',
+  },
+  Auth_revokeOtherSessions: {
+    summary: 'Đăng xuất tất cả các thiết bị khác',
+    description:
+      'Thu hồi toàn bộ phiên đăng nhập khác trong Redis, chỉ giữ lại phiên hiện tại đang gọi API.',
+    auth: 'session',
+  },
+  Auth_revokeSession: {
+    summary: 'Thu hồi một phiên đăng nhập cụ thể',
+    description:
+      'Thu hồi phiên theo ID phiên thuộc sở hữu của tài khoản hiện tại.',
+    auth: 'session',
+  },
+
+  // ------------------------------------------------------------------ tokens
+  Tokens_list: {
+    summary: 'Danh sách Personal Access Token (PAT)',
+    description:
+      'Liệt kê các PAT chưa bị thu hồi kèm tiền tố nhận diện, quyền (`scopes`) và thời điểm sử dụng gần nhất.',
+    auth: 'session',
+  },
+  Tokens_create: {
+    summary: 'Tạo Personal Access Token (PAT)',
+    description:
+      'Sinh token dạng `kivo_...` với phạm vi `read | write | capture` và trả về một lần duy nhất; hệ thống chỉ lưu bản băm SHA-256.',
+    auth: 'session',
+  },
+  Tokens_revoke: {
+    summary: 'Thu hồi Personal Access Token',
+    description: 'Vô hiệu hoá ngay lập tức token theo ID.',
+    auth: 'session',
+  },
+
+  // ----------------------------------------------------------------- capture
+  Capture_captureBookmark: {
+    summary: 'Lưu nhanh bookmark chống trùng lặp URL',
+    description:
+      'Dành cho Browser Clipper/Bookmarklet (hỗ trợ cả cookie phiên và Bearer PAT quyền `capture`). Nếu URL đã tồn tại trong workspace, hệ thống tự hợp nhất thẻ thay vì tạo bản trùng.',
+    auth: 'session',
+  },
+
+  // ------------------------------------------------------------------ events
+  Events_stream: {
+    summary: 'Luồng đồng bộ thời gian thực (SSE)',
+    description:
+      'Kênh `text/event-stream` đẩy tín hiệu làm mới cache qua Redis Pub/Sub kèm ping giữ kết nối mỗi 25 giây.',
+    auth: 'session',
+  },
+
+  // -------------------------------------------------------- data-portability
+  DataPortability_exportData: {
+    summary: 'Xuất toàn bộ dữ liệu tài khoản (JSON hoặc Markdown ZIP)',
+    description:
+      'Tải toàn bộ workspace, bảng, công việc, bookmark, ghi chú, nhắc nhở dưới dạng tệp JSON hoặc kho lưu trữ `.zip` Markdown (loại trừ mật khẩu và khóa bí mật).',
+    auth: 'session',
+  },
+  DataPortability_importBookmarks: {
+    summary: 'Nhập bookmark từ Chrome/Firefox HTML hoặc Raindrop/Pocket CSV',
+    description:
+      'Phân tích thư mục, tiêu đề, thẻ và URL; tự tạo bộ sưu tập còn thiếu và bỏ qua URL đã tồn tại trong workspace.',
+    auth: 'session',
+  },
+  DataPortability_getBackupSettings: {
+    summary: 'Trạng thái sao lưu mã hoá tự động lên Cloudflare R2',
+    description:
+      'Trả cấu hình bật/tắt, số bản lưu giữ và trạng thái lần sao lưu gần nhất.',
+    auth: 'session',
+  },
+  DataPortability_updateBackupSettings: {
+    summary: 'Cập nhật lịch sao lưu mã hoá tự động lên R2',
+    description:
+      'Bật/tắt sao lưu định kỳ 03:00 hằng ngày và số bản sao lưu gần nhất cần giữ lại (`keepLast`).',
+    auth: 'session',
+  },
+  DataPortability_runBackup: {
+    summary: 'Chạy sao lưu mã hoá lên Cloudflare R2 ngay lập tức',
+    description:
+      'Mã hoá toàn bộ dữ liệu bằng AES-256-GCM, tải lên `backups/{userId}/...` trên R2 và tự dọn các bản cũ vượt quá `keepLast`.',
+    auth: 'session',
+  },
+
+  // ---------------------------------------------------------------------- ai
+  Ai_summarizeBookmark: {
+    summary: 'Tóm tắt bookmark & gợi ý thẻ bằng AI (BYOK)',
+    description:
+      'Sử dụng nhà cung cấp AI do người dùng tự cấu hình (OpenAI/Anthropic/Ollama/Custom) để tóm tắt 3 ý chính và gợi ý thẻ theo ngôn ngữ tài khoản.',
+    auth: 'session',
+  },
+  Ai_suggestTaskChecklist: {
+    summary: 'Gợi ý danh sách việc con (Checklist) bằng AI (BYOK)',
+    description:
+      'Trả về 3–6 bước thực thi dự thảo cho công việc hiện tại (không tự động ghi đè checklist gốc).',
+    auth: 'session',
+  },
+  Ai_reindex: {
+    summary: 'Lập chỉ mục vector ngữ nghĩa cho workspace (BYOK AI)',
+    description:
+      'Tính toán và lưu vector embedding (PostgreSQL `Float[]`) cho công việc, bookmark và ghi chú thay đổi nội dung để hỗ trợ tìm kiếm kết hợp.',
+    auth: 'session',
+  },
+
+  // ----------------------------------------------------------------- search
+  Tags_list: {
+    summary: 'Danh sách thẻ (tags) của bookmark',
+    description:
+      'Trả toàn bộ tag đang được dùng trong workspace kèm `bookmarkCount`, sắp xếp theo số lượng giảm dần.',
+    auth: 'session',
+  },
+  Search_search: {
+    summary: 'Tìm kiếm toàn cục công việc, bookmark, nhắc nhở và ghi chú',
+    description:
+      'Tìm không phân biệt hoa thường trên công việc (tiêu đề, mô tả, checklist, nhãn), bookmark (tiêu đề, mô tả, URL, tag, nội dung snapshot), nhắc nhở và ghi chú. `type` = `all | tasks | bookmarks | reminders | notes`; `limit` 1–50.',
     auth: 'session',
   },
 

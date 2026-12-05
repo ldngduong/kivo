@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsIn,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUUID,
@@ -60,4 +61,25 @@ export class CreateReminderDto {
   @MinLength(1)
   @MaxLength(64)
   timezone!: string;
+
+  @ApiPropertyOptional({
+    example: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',
+    description: 'Optional RFC 5545 RRULE pattern for repeating reminders',
+    maxLength: 256,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(256)
+  recurrenceRule?: string | null;
+
+  @ApiPropertyOptional({
+    format: 'date-time',
+    description: 'Optional UTC end bound for recurring reminders',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  recurrenceEndAt?: string | null;
 }

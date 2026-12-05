@@ -257,6 +257,9 @@ export class EnvironmentVariables {
   @IsOptional()
   @Transform(toOptionalString)
   @IsString()
+  @Matches(/^[a-f0-9]{32}$/i, {
+    message: 'R2_ACCOUNT_ID must be a 32-character hexadecimal account ID',
+  })
   R2_ACCOUNT_ID?: string;
 
   @IsOptional()
@@ -277,6 +280,9 @@ export class EnvironmentVariables {
   @IsOptional()
   @Transform(toOptionalString)
   @IsString()
+  @Matches(/^https?:\/\/[^\s]+$/i, {
+    message: 'R2_PUBLIC_BASE_URL must be an absolute http(s) URL',
+  })
   R2_PUBLIC_BASE_URL?: string;
 
   @IsOptional()
@@ -294,6 +300,9 @@ export class EnvironmentVariables {
   @IsOptional()
   @Transform(toOptionalString)
   @IsString()
+  @Matches(/^https?:\/\/[^\s]+$/i, {
+    message: 'FIRECRAWL_API_URL must be an absolute http(s) URL',
+  })
   FIRECRAWL_API_URL?: string;
 
   @IsOptional()

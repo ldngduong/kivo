@@ -5,7 +5,9 @@ export interface FirecrawlCredentials {
 
 export interface FirecrawlScrapeRequest {
   url: string;
-  formats?: ('markdown' | 'branding' | 'html' | 'rawHtml' | 'links' | 'screenshot')[];
+  formats?: (
+    'markdown' | 'branding' | 'html' | 'rawHtml' | 'links' | 'screenshot'
+  )[];
   timeout?: number;
 }
 
@@ -52,4 +54,5 @@ export interface FirecrawlExtractedResult {
   description: string | null;
   imageUrl: string | null;
   faviconUrl: string | null;
+  markdown?: string | null;
 }

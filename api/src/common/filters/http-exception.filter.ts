@@ -9,7 +9,7 @@ import {
 import type { Response } from 'express';
 import { AppException, ErrorCode } from '../errors/app-exception.js';
 import type { RequestWithContext } from '../types/request-context.js';
-import { describeError } from '../utils/redact.js';
+import { describeError, redactSecretsUnlimited } from '../utils/redact.js';
 import { resolveLocale, type SupportedLocale } from '../i18n/locale.helper.js';
 import { translate } from '../i18n/messages.js';
 
@@ -65,7 +65,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
           code: envelope.code,
           err:
             exception instanceof Error ? describeError(exception) : undefined,
-          stack: exception instanceof Error ? exception.stack : undefined,
+          stack:
+            exception instanceof Error && exception.stack
+              ? redactSecretsUnlimited(exception.stack)
+              : undefined,
         },
         'Unhandled request error',
       );
@@ -85,9 +88,17 @@ export class HttpExceptionFilter implements ExceptionFilter {
         details?: unknown;
       };
       const rawMessage = payload.message ?? exception.message;
+      const isGenericHttpCode =
+        exception.code === ErrorCode.BadRequest ||
+        exception.code === ErrorCode.NotFound ||
+        exception.code === ErrorCode.Conflict ||
+        exception.code === ErrorCode.Forbidden;
+      const directTranslation = translate(rawMessage, locale, '');
       const localizedMessage =
-        translate(rawMessage, locale, '') ||
-        translate(exception.code, locale, rawMessage);
+        directTranslation ||
+        (isGenericHttpCode && rawMessage
+          ? rawMessage
+          : translate(exception.code, locale, rawMessage));
 
       return {
         statusCode: exception.getStatus(),

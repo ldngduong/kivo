@@ -1,18 +1,25 @@
-import { Logger } from '@nestjs/common';
+import { Logger, Optional } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
 import { AppConfigService } from '../../../config/configuration.js';
 import { DeliveryError } from '../../../common/errors/delivery-error.js';
+import { isUniqueConstraintViolation } from '../../../common/utils/prisma-errors.js';
+import { computeNextOccurrenceUtc } from '../../../common/utils/recurrence.js';
 import { describeError } from '../../../common/utils/redact.js';
 import {
   JOB_DELIVER_REMINDER,
   QUEUE_REMINDERS,
 } from '../../../infrastructure/queue/queue.constants.js';
-import type { ReminderJobData } from '../../../jobs/reminders.queue.js';
+import {
+  RemindersQueue,
+  type ReminderJobData,
+} from '../../../jobs/reminders.queue.js';
 import { NotificationChannelsService } from '../../notifications/notification-channels.service.js';
 import { NotificationDispatcher } from '../../notifications/dispatchers/notification-dispatcher.service.js';
 import type { ReminderNotification } from '../../notifications/dispatchers/notification.types.js';
+import type { ReminderTargetTypeValue } from '../reminder.constants.js';
 import { RemindersRepository } from '../reminders.repository.js';
+import { RealtimeEventsService } from '../../events/realtime-events.service.js';
 
 const PROCESSING_STALE_MS = 15 * 60 * 1000;
 
@@ -39,6 +46,8 @@ export class ReminderProcessor extends WorkerHost {
     private readonly channelsService: NotificationChannelsService,
     private readonly dispatcher: NotificationDispatcher,
     private readonly config: AppConfigService,
+    @Optional() private readonly remindersQueue?: RemindersQueue,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {
     super();
   }
@@ -105,12 +114,18 @@ export class ReminderProcessor extends WorkerHost {
   private async deliver(reminder: {
     id: string;
     title: string;
-    workspace: { ownerId: string };
+    workspace: {
+      ownerId: string;
+      owner?: { preferredLocale?: string };
+    };
     scheduledAt: Date;
     timezone: string;
     targetType: string;
     targetId?: string | null;
     workspaceId?: string;
+    recurrenceRule?: string | null;
+    recurrenceEndAt?: Date | null;
+    parentReminderId?: string | null;
   }): Promise<'sent' | 'failed'> {
     const channels = await this.channelsService.listDeliverableChannels(
       reminder.workspace.ownerId,
@@ -118,6 +133,10 @@ export class ReminderProcessor extends WorkerHost {
     if (channels.length === 0) {
       const message =
         'No verified notification channel is configured for this account';
+      await this.remindersRepository.failPendingDeliveries(
+        reminder.id,
+        message,
+      );
       await this.remindersRepository.markFailed(reminder.id, message);
       this.logger.warn(`Reminder ${reminder.id} has no delivery channel`);
       return 'failed';
@@ -130,21 +149,46 @@ export class ReminderProcessor extends WorkerHost {
     const channelById = new Map(
       channels.map((channel) => [channel.id, channel]),
     );
+    const locale: 'vi' | 'en' =
+      reminder.workspace.owner?.preferredLocale === 'en' ? 'en' : 'vi';
+    const targetMeta = reminder.workspaceId
+      ? ((await this.remindersRepository.findTargetContext(
+          reminder.workspaceId,
+          reminder.targetType,
+          reminder.targetId,
+        )) ?? undefined)
+      : undefined;
+
     const isTask = reminder.targetType === 'TASK';
-    const notification: ReminderNotification = {
-      reminderId: reminder.id,
-      title: reminder.title,
-      body:
-        reminder.targetType === 'STANDALONE'
+    const isBookmark = reminder.targetType === 'BOOKMARK';
+    const body =
+      locale === 'en'
+        ? reminder.targetType === 'STANDALONE'
+          ? 'This is your scheduled reminder from Kivo Workspace.'
+          : isTask
+            ? 'This task has reached its scheduled reminder time in Kivo Workspace.'
+            : isBookmark
+              ? 'Scheduled bookmark reminder in Kivo Workspace.'
+              : `Linked to ${reminder.targetType.toLowerCase()}.`
+        : reminder.targetType === 'STANDALONE'
           ? 'Đây là thông báo nhắc việc theo lịch đã đặt.'
           : isTask
             ? 'Công việc này đã đến thời hạn cần xử lý trong Kivo Workspace.'
-            : `Liên kết với ${reminder.targetType.toLowerCase()}.`,
+            : isBookmark
+              ? 'Nhắc nhở liên quan đến dấu trang trong Kivo Workspace.'
+              : `Liên kết với ${reminder.targetType.toLowerCase()}.`;
+
+    const notification: ReminderNotification = {
+      reminderId: reminder.id,
+      title: reminder.title,
+      body,
       scheduledAt: reminder.scheduledAt,
       timezone: reminder.timezone,
       targetType: reminder.targetType,
       targetId: reminder.targetId,
       workspaceId: reminder.workspaceId,
+      locale,
+      targetMeta,
     };
 
     let transientError: Error | null = null;
@@ -229,7 +273,64 @@ export class ReminderProcessor extends WorkerHost {
     }
 
     await this.remindersRepository.markSent(reminder.id);
+    await this.scheduleNextRecurrenceIfNeeded(reminder);
+    void this.realtimeEvents?.publish(reminder.workspace.ownerId, {
+      workspaceId: reminder.workspaceId,
+      entity: 'reminder',
+      id: reminder.id,
+      action: 'updated',
+    });
     return 'sent';
+  }
+
+  private async scheduleNextRecurrenceIfNeeded(reminder: {
+    id: string;
+    title: string;
+    scheduledAt: Date;
+    timezone: string;
+    targetType: string;
+    targetId?: string | null;
+    workspaceId?: string;
+    recurrenceRule?: string | null;
+    recurrenceEndAt?: Date | null;
+    parentReminderId?: string | null;
+  }): Promise<void> {
+    if (!reminder.recurrenceRule || !reminder.workspaceId) {
+      return;
+    }
+    const nextScheduledAt = computeNextOccurrenceUtc(
+      reminder.recurrenceRule,
+      reminder.scheduledAt,
+      reminder.timezone,
+      reminder.recurrenceEndAt,
+    );
+    if (!nextScheduledAt) {
+      return;
+    }
+    try {
+      const next = await this.remindersRepository.create({
+        workspaceId: reminder.workspaceId,
+        title: reminder.title,
+        targetType: reminder.targetType as ReminderTargetTypeValue,
+        targetId: reminder.targetId ?? null,
+        scheduledAt: nextScheduledAt,
+        timezone: reminder.timezone,
+        recurrenceRule: reminder.recurrenceRule,
+        recurrenceEndAt: reminder.recurrenceEndAt ?? null,
+        parentReminderId: reminder.parentReminderId ?? reminder.id,
+      });
+      if (this.remindersQueue) {
+        await this.remindersQueue
+          .schedule({ id: next.id, scheduledAt: next.scheduledAt })
+          .catch(() => undefined);
+      }
+    } catch (err) {
+      if (!isUniqueConstraintViolation(err)) {
+        this.logger.warn(
+          `Could not spawn next recurring reminder for ${reminder.id}: ${describeError(err)}`,
+        );
+      }
+    }
   }
 }
 

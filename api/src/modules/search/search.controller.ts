@@ -22,6 +22,6 @@ export class SearchController {
     @CurrentUser() user: SessionUser,
     @Query() query: SearchQueryDto,
   ): Promise<SearchResponseDto> {
-    return this.searchService.search(user.workspaceId, query);
+    return this.searchService.search(user.workspaceId, query, user.id);
   }
 }

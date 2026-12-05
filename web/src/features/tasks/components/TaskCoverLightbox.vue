@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { ExternalLink, X } from 'lucide-vue-next'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { resolveImageUrl } from '../utils/task.utils'
 
 defineProps<{
@@ -21,6 +21,8 @@ const { t } = useI18n()
       :show-close-button="false"
       class="!max-w-4xl !w-[94vw] sm:!w-auto !p-0 !bg-transparent !border-0 !shadow-none !rounded-none flex flex-col items-center justify-center gap-3 select-none"
     >
+      <DialogTitle class="sr-only">{{ t('tasks.form.coverLabel') }}</DialogTitle>
+      <DialogDescription class="sr-only">{{ t('tasks.lightbox.openOriginal') }}</DialogDescription>
       <div class="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center gap-3">
         <button
           type="button"

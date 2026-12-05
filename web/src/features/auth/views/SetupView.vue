@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useForm } from 'vee-validate'
@@ -22,6 +22,14 @@ const authStore = useAuthStore()
 const { t } = useI18n()
 
 const serverError = ref<string | null>(null)
+let redirectTimer: ReturnType<typeof setTimeout> | null = null
+
+onUnmounted(() => {
+  if (redirectTimer !== null) {
+    clearTimeout(redirectTimer)
+    redirectTimer = null
+  }
+})
 
 // Tự động nhận diện múi giờ của máy người dùng
 const detectedTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Bangkok'
@@ -67,7 +75,9 @@ const onSubmit = handleSubmit(async (values) => {
     if (error instanceof ApiError) {
       if (error.code === 'INSTALL_COMPLETED') {
         serverError.value = t('auth.installCompleted')
-        setTimeout(() => router.replace('/login'), 2000)
+        redirectTimer = setTimeout(() => {
+          void router.replace('/login')
+        }, 2000)
       } else {
         serverError.value = error.message || t('auth.setupFailed')
       }
@@ -79,7 +89,7 @@ const onSubmit = handleSubmit(async (values) => {
 </script>
 
 <template>
-  <main class="relative min-h-screen w-full flex items-center justify-center p-4 overflow-x-hidden">
+  <main class="relative min-h-dvh w-full flex items-center justify-center p-4 overflow-x-hidden">
     <!-- Khóa background trong container fixed chống tràn -->
     <div class="fixed inset-0 overflow-hidden pointer-events-none">
       <div
@@ -90,9 +100,9 @@ const onSubmit = handleSubmit(async (values) => {
     </div>
 
     <!-- Card Cài đặt căn giữa -->
-    <Card class="relative z-10 w-full max-w-lg my-auto border-white/10 bg-card/90 backdrop-blur-md shadow-2xl">
+    <Card class="relative z-10 w-full max-w-lg my-auto border-border/60 bg-card/90 backdrop-blur-md shadow-2xl">
       <CardHeader class="space-y-1 text-center">
-        <CardTitle class="text-2xl font-bold tracking-tight text-white">
+        <CardTitle class="text-2xl font-bold tracking-tight text-foreground">
           kivo.
         </CardTitle>
         <p class="text-xs text-muted-foreground">

@@ -15,16 +15,21 @@ import type {
   BoardColumnWithCount,
   BoardWithColumns,
 } from './dto/board.response.js';
+import { isDefaultDoneColumnName } from '../workspaces/workspace-defaults.js';
+
+const MAX_COLUMNS_PER_BOARD = 50;
 
 const boardInclude = {
   columns: {
     orderBy: { position: 'asc' },
-    include: { _count: { select: { tasks: true } } },
+    include: {
+      _count: { select: { tasks: { where: { archivedAt: null } } } },
+    },
   },
 } satisfies Prisma.BoardInclude;
 
 const columnInclude = {
-  _count: { select: { tasks: true } },
+  _count: { select: { tasks: { where: { archivedAt: null } } } },
 } satisfies Prisma.BoardColumnInclude;
 
 @Injectable()
@@ -78,6 +83,7 @@ export class BoardsRepository {
             boardId,
             name: columnName,
             position,
+            isDoneColumn: isDefaultDoneColumnName(columnName),
           })),
         });
       }
@@ -129,6 +135,21 @@ export class BoardsRepository {
       if (!board) {
         throw new BoardNotFoundError();
       }
+      const boardTasks = await tx.task.findMany({
+        where: { boardId: id, workspaceId },
+        select: { id: true },
+      });
+      if (boardTasks.length > 0) {
+        await tx.reminder.updateMany({
+          where: {
+            workspaceId,
+            targetType: 'TASK',
+            targetId: { in: boardTasks.map((t) => t.id) },
+            status: { in: ['PENDING', 'PROCESSING'] },
+          },
+          data: { status: 'CANCELLED', cancelledAt: new Date() },
+        });
+      }
       // Columns, tasks, checklists and task-label links cascade from here.
       await tx.board.delete({ where: { id } });
       const remaining = await tx.board.findMany({
@@ -161,6 +182,7 @@ export class BoardsRepository {
     boardId: string,
     name: string,
     position?: number,
+    isDoneColumn?: boolean,
   ): Promise<BoardColumnWithCount | null> {
     const columnId = newId();
 
@@ -177,6 +199,9 @@ export class BoardsRepository {
         orderBy: { position: 'asc' },
         select: { id: true },
       });
+      if (columns.length >= MAX_COLUMNS_PER_BOARD) {
+        throw new TooManyColumnsError();
+      }
       const ordered = insertAt(
         columns.map((column) => column.id),
         columnId,
@@ -189,6 +214,7 @@ export class BoardsRepository {
           boardId,
           name,
           position: ordered.indexOf(columnId),
+          isDoneColumn: isDoneColumn ?? isDefaultDoneColumnName(name),
         },
       });
       await applyPositions(ordered, (id, index) =>
@@ -202,7 +228,7 @@ export class BoardsRepository {
   async updateColumn(
     workspaceId: string,
     columnId: string,
-    changes: { name?: string; position?: number },
+    changes: { name?: string; position?: number; isDoneColumn?: boolean },
   ): Promise<BoardColumnWithCount | null> {
     await runSerializable(this.prisma, async (tx) => {
       const column = await tx.boardColumn.findFirst({
@@ -229,10 +255,17 @@ export class BoardsRepository {
         );
       }
 
+      const updateData: Prisma.BoardColumnUpdateInput = {};
       if (changes.name !== undefined) {
+        updateData.name = changes.name;
+      }
+      if (changes.isDoneColumn !== undefined) {
+        updateData.isDoneColumn = changes.isDoneColumn;
+      }
+      if (Object.keys(updateData).length > 0) {
         await tx.boardColumn.update({
           where: { id: columnId },
-          data: { name: changes.name },
+          data: updateData,
         });
       }
     });
@@ -241,7 +274,9 @@ export class BoardsRepository {
   }
 
   countTasksInColumn(workspaceId: string, columnId: string): Promise<number> {
-    return this.prisma.task.count({ where: { columnId, workspaceId } });
+    return this.prisma.task.count({
+      where: { columnId, workspaceId, archivedAt: null },
+    });
   }
 
   async deleteColumn(workspaceId: string, columnId: string): Promise<void> {
@@ -253,14 +288,31 @@ export class BoardsRepository {
       if (!column) {
         throw new BoardNotFoundError();
       }
-      await tx.boardColumn.delete({ where: { id: columnId } });
-      const remaining = await tx.boardColumn.findMany({
-        where: { boardId: column.boardId },
+      const activeTaskCount = await tx.task.count({
+        where: { columnId, workspaceId, archivedAt: null },
+      });
+      if (activeTaskCount > 0) {
+        throw new ColumnNotEmptyError(activeTaskCount);
+      }
+
+      const siblingColumns = await tx.boardColumn.findMany({
+        where: { boardId: column.boardId, id: { not: columnId } },
         orderBy: { position: 'asc' },
         select: { id: true },
       });
+      if (siblingColumns.length === 0) {
+        throw new LastColumnError();
+      }
+
+      // Preserve archived tasks by re-parenting them before removing the column.
+      await tx.task.updateMany({
+        where: { columnId, workspaceId, archivedAt: { not: null } },
+        data: { columnId: siblingColumns[0].id },
+      });
+
+      await tx.boardColumn.delete({ where: { id: columnId } });
       await applyPositions(
-        remaining.map((row) => row.id),
+        siblingColumns.map((row) => row.id),
         (id, position) =>
           tx.boardColumn.update({ where: { id }, data: { position } }),
       );
@@ -321,5 +373,26 @@ export class InvalidColumnOrderError extends Error {
   constructor() {
     super('columnIds must contain every column of the board exactly once');
     this.name = 'InvalidColumnOrderError';
+  }
+}
+
+export class ColumnNotEmptyError extends Error {
+  constructor(readonly taskCount: number) {
+    super('Move or delete the tasks in this column first');
+    this.name = 'ColumnNotEmptyError';
+  }
+}
+
+export class LastColumnError extends Error {
+  constructor() {
+    super('A board must keep at least one column');
+    this.name = 'LastColumnError';
+  }
+}
+
+export class TooManyColumnsError extends Error {
+  constructor() {
+    super(`A board cannot have more than ${MAX_COLUMNS_PER_BOARD} columns`);
+    this.name = 'TooManyColumnsError';
   }
 }

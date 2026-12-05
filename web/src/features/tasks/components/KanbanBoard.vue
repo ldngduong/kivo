@@ -17,6 +17,7 @@ import {
   useCreateColumn,
   useUpdateColumn,
   useDeleteColumn,
+  useReorderColumns,
 } from '../mutations/task.mutations'
 import type { BoardDto, TaskDto } from '../types/task.types'
 
@@ -32,6 +33,7 @@ const emit = defineEmits<{
   archiveTask: [taskId: string]
   deleteTask: [taskId: string]
   editTask: [task: TaskDto]
+  toggleComplete: [task: TaskDto]
   moveTask: [
     event: {
       taskId: string
@@ -47,6 +49,7 @@ const emit = defineEmits<{
 const createColumnMutation = useCreateColumn()
 const updateColumnMutation = useUpdateColumn()
 const deleteColumnMutation = useDeleteColumn()
+const reorderColumnsMutation = useReorderColumns()
 
 // Nhóm và sắp xếp task theo columnId một lần bằng computed
 const tasksByColumn = computed(() => {
@@ -113,6 +116,28 @@ function handleRenameColumn(payload: { id: string; name: string }) {
   updateColumnMutation.mutate({
     id: payload.id,
     input: { name: payload.name },
+  })
+}
+
+function handleToggleDoneColumn(payload: { id: string; isDoneColumn: boolean }) {
+  updateColumnMutation.mutate({
+    id: payload.id,
+    input: { isDoneColumn: payload.isDoneColumn },
+  })
+}
+
+function handleMoveColumn(payload: { id: string; direction: 'left' | 'right' }) {
+  const ids = props.board.columns.map((c) => c.id)
+  const index = ids.indexOf(payload.id)
+  if (index === -1) return
+  const targetIndex = payload.direction === 'left' ? index - 1 : index + 1
+  if (targetIndex < 0 || targetIndex >= ids.length) return
+  const [moved] = ids.splice(index, 1)
+  if (!moved) return
+  ids.splice(targetIndex, 0, moved)
+  reorderColumnsMutation.mutate({
+    boardId: props.board.id,
+    columnIds: ids,
   })
 }
 
@@ -283,7 +308,7 @@ onUnmounted(() => {
       <CarouselContent class="h-full items-stretch pb-2">
         <!-- Danh sách các cột hiện có -->
         <CarouselItem
-          v-for="col in board.columns"
+          v-for="(col, colIndex) in board.columns"
           :key="col.id"
           :class="columnBasisClass"
           class="shrink-0 h-full flex flex-col"
@@ -291,12 +316,17 @@ onUnmounted(() => {
           <BoardColumn
             :column="col"
             :tasks="getColumnTasks(col.id)"
+            :can-move-left="colIndex > 0"
+            :can-move-right="colIndex < board.columns.length - 1"
             @add-task="(colId) => emit('addTask', colId)"
             @archive-task="(id) => emit('archiveTask', id)"
             @delete-task="(id) => emit('deleteTask', id)"
             @edit-task="(task) => emit('editTask', task)"
+            @toggle-complete="(task) => emit('toggleComplete', task)"
             @move-task="(payload) => emit('moveTask', payload)"
             @rename-column="handleRenameColumn"
+            @toggle-done-column="handleToggleDoneColumn"
+            @move-column="handleMoveColumn"
             @delete-column="handleDeleteColumn"
             @drag-start="handleDragStart"
             @drag-end="handleDragEnd"

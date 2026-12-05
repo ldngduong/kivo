@@ -8,6 +8,7 @@ import type {
 export type BookmarkWithRelations = Bookmark & {
   tags: (BookmarkTag & { tag: Tag })[];
   tasks: { taskId: string }[];
+  snapshot?: { bookmarkId: string } | null;
 };
 
 export class BookmarkResponseDto {
@@ -40,6 +41,18 @@ export class BookmarkResponseDto {
 
   @ApiProperty({ format: 'uuid', nullable: true })
   collectionId!: string | null;
+
+  @ApiProperty({ example: false })
+  isRead!: boolean;
+
+  @ApiProperty({ example: false })
+  isFavorite!: boolean;
+
+  @ApiProperty({ nullable: true })
+  aiSummary!: string | null;
+
+  @ApiProperty({ example: false })
+  hasSnapshot!: boolean;
 
   @ApiProperty({ type: [String], example: ['reference'] })
   tags!: string[];
@@ -74,6 +87,10 @@ export function toBookmarkResponse(
     previewStatus: bookmark.previewStatus,
     previewError: bookmark.previewError,
     collectionId: bookmark.collectionId,
+    isRead: bookmark.isRead,
+    isFavorite: bookmark.isFavorite,
+    aiSummary: bookmark.aiSummary ?? null,
+    hasSnapshot: Boolean(bookmark.snapshot),
     tags: [...bookmark.tags]
       .map((link) => link.tag.name)
       .sort((left, right) => left.localeCompare(right)),

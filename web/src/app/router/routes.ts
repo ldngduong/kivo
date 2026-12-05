@@ -39,6 +39,14 @@ export const routes: RouteRecordRaw[] = [
         redirect: '/tasks',
       },
       {
+        path: 'today',
+        name: 'today',
+        component: () => import('@/features/agenda/views/TodayView.vue'),
+        meta: {
+          title: 'Hôm nay',
+        },
+      },
+      {
         path: 'tasks',
         name: 'tasks',
         component: () => import('@/features/tasks/views/TasksView.vue'),
@@ -55,9 +63,20 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'notes',
+        name: 'notes',
+        component: () => import('@/features/notes/views/NotesView.vue'),
+        meta: {
+          title: 'Ghi chú',
+        },
+      },
+      {
         path: 'reminders',
         name: 'reminders',
-        redirect: '/settings',
+        component: () => import('@/features/reminders/views/RemindersView.vue'),
+        meta: {
+          title: 'Nhắc nhở',
+        },
       },
       {
         path: 'settings',

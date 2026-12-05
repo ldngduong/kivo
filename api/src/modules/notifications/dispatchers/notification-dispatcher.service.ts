@@ -114,14 +114,15 @@ export class NotificationDispatcher {
     }
 
     const credentials = await this.providers.getEmail(userId);
-    if (!credentials || !target.address) {
+    const recipientAddress = credentials?.notificationEmail || target.address;
+    if (!credentials || !recipientAddress) {
       throw new AppException(
         ErrorCode.ChannelNotConfigured,
         await this.unavailableReason(userId, 'EMAIL'),
         400,
       );
     }
-    await this.email.sendTest(credentials, target.address);
+    await this.email.sendTest(credentials, recipientAddress);
   }
 
   async sendTelegramVerification(

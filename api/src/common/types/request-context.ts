@@ -6,6 +6,7 @@ export interface SessionUser {
   email: string;
   displayName: string;
   timezone: string;
+  preferredLocale: string;
   workspaceId: string;
 }
 
@@ -24,12 +25,21 @@ export interface SessionRecord {
   idleExpiresAt: string;
   /** Hard cap, independent of activity. */
   absoluteExpiresAt: string;
+  /** Optional refresh-token family id for family-wide revocation on replay. */
+  familyId?: string;
   userAgent?: string;
   ip?: string;
+}
+
+export interface PatContext {
+  id: string;
+  scopes: string[];
+  defaultWorkspaceId: string | null;
 }
 
 export type RequestWithContext = Request & {
   id?: string;
   user?: SessionUser;
   session?: SessionRecord;
+  pat?: PatContext;
 };

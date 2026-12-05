@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
-import { RouterView } from 'vue-router'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import { onKeyStroke } from '@vueuse/core'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 import QuickSearchDialog from '@/components/common/QuickSearchDialog.vue'
+import QuickCaptureDrawer from '@/features/inbox/components/QuickCaptureDrawer.vue'
+import { useRealtimeSync } from '@/composables/useRealtimeSync'
 import { useUiStore } from '@/stores/ui.store'
 import { useWorkspaceStore } from '@/stores/workspace.store'
 
+const route = useRoute()
 const uiStore = useUiStore()
 const workspaceStore = useWorkspaceStore()
 const isMobileSidebarOpen = ref(false)
+
+useRealtimeSync()
 
 function handleMissingWorkspace() {
   workspaceStore.fetchWorkspaces()
@@ -32,6 +37,19 @@ function closeMobileSidebar() {
   isMobileSidebarOpen.value = false
 }
 
+watch(
+  () => route.fullPath,
+  () => {
+    closeMobileSidebar()
+  },
+)
+
+onKeyStroke('Escape', () => {
+  if (isMobileSidebarOpen.value) {
+    closeMobileSidebar()
+  }
+})
+
 // Phím tắt toàn cục Ctrl+K (Windows/Linux) hoặc Cmd+K (macOS) để bật/tắt Quick Search
 onKeyStroke(['k', 'K'], (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
@@ -39,10 +57,18 @@ onKeyStroke(['k', 'K'], (e) => {
     uiStore.toggleQuickSearch()
   }
 })
+
+// Phím tắt toàn cục Alt+N mở Hộp thư ghi nhanh (Quick-Capture Inbox)
+onKeyStroke(['n', 'N'], (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault()
+    uiStore.toggleInbox()
+  }
+})
 </script>
 
 <template>
-  <div class="h-screen w-screen flex overflow-hidden bg-background text-foreground">
+  <div class="h-dvh w-full flex overflow-hidden bg-background text-foreground">
     <!-- Desktop Sidebar (luôn hiển thị trên màn hình md trở lên) -->
     <div class="hidden md:flex">
       <AppSidebar />
@@ -54,6 +80,7 @@ onKeyStroke(['k', 'K'], (e) => {
       class="fixed inset-0 z-50 flex md:hidden"
       role="dialog"
       aria-modal="true"
+      aria-label="Navigation menu"
     >
       <!-- Backdrop -->
       <div
@@ -62,7 +89,7 @@ onKeyStroke(['k', 'K'], (e) => {
       />
       <!-- Sidebar Panel trượt ra từ bên trái -->
       <div class="relative flex-1 flex flex-col max-w-xs w-full bg-card shadow-2xl z-10">
-        <AppSidebar @click="closeMobileSidebar" />
+        <AppSidebar :mobile="true" @navigate="closeMobileSidebar" />
       </div>
     </div>
 
@@ -78,5 +105,8 @@ onKeyStroke(['k', 'K'], (e) => {
 
     <!-- Quick Search Command Palette Dialog -->
     <QuickSearchDialog v-model:open="uiStore.isQuickSearchOpen" />
+
+    <!-- Quick Capture Inbox Drawer -->
+    <QuickCaptureDrawer v-model:open="uiStore.isInboxOpen" />
   </div>
 </template>

@@ -2,26 +2,37 @@ import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import {
   addChecklistItem,
   archiveTask,
+  createBoard,
   createColumn,
+  createLabel,
   createTask,
+  deleteBoard,
   deleteChecklistItem,
   deleteColumn,
+  deleteLabel,
   deleteTask,
   moveTask,
+  reorderColumns,
   restoreTask,
+  updateBoard,
   updateChecklistItem,
   updateColumn,
+  updateLabel,
   updateTask,
 } from '../api/tasks.api'
 import { taskKeys } from '../queries/task.keys'
 import type {
+  CreateBoardInput,
   CreateChecklistItemInput,
   CreateColumnInput,
+  CreateLabelInput,
   CreateTaskInput,
   MoveTaskInput,
   TasksListResponse,
+  UpdateBoardInput,
   UpdateChecklistItemInput,
   UpdateColumnInput,
+  UpdateLabelInput,
   UpdateTaskInput,
 } from '../types/task.types'
 
@@ -80,6 +91,9 @@ export function useMoveTask() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: MoveTaskInput }) => moveTask(id, input),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+    },
+    onError: () => {
       queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
     },
   })
@@ -173,7 +187,7 @@ export function useCreateColumn() {
     mutationFn: ({ boardId, input }: { boardId: string; input: CreateColumnInput }) =>
       createColumn(boardId, input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.boards })
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
     },
   })
 }
@@ -184,7 +198,7 @@ export function useUpdateColumn() {
     mutationFn: ({ id, input }: { id: string; input: UpdateColumnInput }) =>
       updateColumn(id, input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.boards })
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
     },
   })
 }
@@ -194,7 +208,83 @@ export function useDeleteColumn() {
   return useMutation({
     mutationFn: (id: string) => deleteColumn(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.boards })
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
+      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+    },
+  })
+}
+
+export function useReorderColumns() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ boardId, columnIds }: { boardId: string; columnIds: string[] }) =>
+      reorderColumns(boardId, columnIds),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
+    },
+  })
+}
+
+export function useCreateBoard() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CreateBoardInput) => createBoard(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
+    },
+  })
+}
+
+export function useUpdateBoard() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateBoardInput }) =>
+      updateBoard(id, input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
+    },
+  })
+}
+
+export function useDeleteBoard() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => deleteBoard(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.boardsAll })
+      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+    },
+  })
+}
+
+export function useCreateLabel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CreateLabelInput) => createLabel(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.labelsAll })
+    },
+  })
+}
+
+export function useUpdateLabel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateLabelInput }) =>
+      updateLabel(id, input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.labelsAll })
+      queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+    },
+  })
+}
+
+export function useDeleteLabel() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => deleteLabel(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.labelsAll })
       queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
     },
   })

@@ -513,6 +513,20 @@ describe('Authorization: session guard and workspace scoping', () => {
       .send({ url: 'https://example.com/stale-tab' });
 
     expect(res.status).toBe(404);
+    expect(res.body.code).toBe('WORKSPACE_NOT_FOUND');
+  });
+
+  it('prevents attaching a bookmark to another workspace collection (IDOR)', async () => {
+    const col = await intruderApi()
+      .post('/api/v1/bookmark-collections')
+      .send({ name: 'Intruder collection' });
+    expect(col.status).toBe(201);
+
+    const crossAssign = await ownerApi().post('/api/v1/bookmarks').send({
+      url: 'https://example.com/cross-workspace',
+      collectionId: col.body.id,
+    });
+    expect(crossAssign.status).toBe(404);
   });
 
   it('prevents reading or deleting storage files outside the owner prefix', async () => {

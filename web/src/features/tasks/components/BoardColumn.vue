@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, MoreHorizontal, Pencil, Trash2, Check, X } from 'lucide-vue-next'
+import {
+  Plus,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  Check,
+  X,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+} from 'lucide-vue-next'
 import { VueDraggable } from 'vue-draggable-plus'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -22,6 +32,8 @@ const { t } = useI18n()
 const props = defineProps<{
   column: BoardColumnDto
   tasks: TaskDto[]
+  canMoveLeft?: boolean
+  canMoveRight?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -29,6 +41,7 @@ const emit = defineEmits<{
   archiveTask: [taskId: string]
   deleteTask: [taskId: string]
   editTask: [task: TaskDto]
+  toggleComplete: [task: TaskDto]
   moveTask: [
     event: {
       taskId: string
@@ -39,6 +52,8 @@ const emit = defineEmits<{
     },
   ]
   renameColumn: [event: { id: string; name: string }]
+  toggleDoneColumn: [event: { id: string; isDoneColumn: boolean }]
+  moveColumn: [event: { id: string; direction: 'left' | 'right' }]
   deleteColumn: [columnId: string]
   dragStart: []
   dragEnd: []
@@ -61,7 +76,7 @@ watch(
 // Trạng thái đổi tên cột inline
 const isEditingTitle = ref(false)
 const titleInput = ref('')
-const titleInputRef = ref<HTMLInputElement | null>(null)
+const titleInputRef = ref<InstanceType<typeof Input> | null>(null)
 
 function startRename() {
   titleInput.value = formatColumnName(props.column.name, t)
@@ -75,7 +90,8 @@ function startRename() {
 function saveRename() {
   if (!isEditingTitle.value) return
   const trimmed = titleInput.value.trim()
-  if (trimmed && trimmed !== props.column.name) {
+  const currentDisplayName = formatColumnName(props.column.name, t)
+  if (trimmed && trimmed !== currentDisplayName && trimmed !== props.column.name) {
     emit('renameColumn', { id: props.column.id, name: trimmed })
   }
   isEditingTitle.value = false
@@ -185,6 +201,11 @@ function onDragEnd(event: any) {
       <!-- Khi ở trạng thái hiển thị bình thường -->
       <template v-else>
         <div class="flex items-center gap-2 min-w-0 flex-1">
+          <CheckCircle2
+            v-if="column.isDoneColumn"
+            class="h-3.5 w-3.5 text-emerald-500 shrink-0"
+            :title="t('tasks.doneColumnBadge')"
+          />
           <h3
             class="text-xs sm:text-sm font-semibold text-foreground truncate cursor-pointer hover:text-primary transition-colors"
             :title="formatColumnName(column.name, t) + ' (Nhấp đúp để đổi tên)'"
@@ -192,7 +213,7 @@ function onDragEnd(event: any) {
           >
             {{ formatColumnName(column.name, t) }}
           </h3>
-          <span class="px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-muted text-muted-foreground shrink-0">
+          <span class="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-muted text-muted-foreground shrink-0">
             {{ localTasks.length }}
           </span>
         </div>
@@ -221,10 +242,33 @@ function onDragEnd(event: any) {
                 <MoreHorizontal class="h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" class="w-40 text-xs rounded-lg select-none">
+            <DropdownMenuContent align="end" class="w-48 text-xs rounded-lg select-none">
               <DropdownMenuItem class="cursor-pointer gap-2" @click="startRename">
                 <Pencil class="h-3.5 w-3.5" />
                 <span>{{ t('tasks.renameColumn') }}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                class="cursor-pointer gap-2"
+                @click="emit('toggleDoneColumn', { id: column.id, isDoneColumn: !column.isDoneColumn })"
+              >
+                <CheckCircle2 class="h-3.5 w-3.5" :class="column.isDoneColumn ? 'text-emerald-500' : ''" />
+                <span>{{ column.isDoneColumn ? t('tasks.unmarkDoneColumn') : t('tasks.markDoneColumn') }}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="canMoveLeft"
+                class="cursor-pointer gap-2"
+                @click="emit('moveColumn', { id: column.id, direction: 'left' })"
+              >
+                <ArrowLeft class="h-3.5 w-3.5" />
+                <span>{{ t('tasks.moveColumnLeft') }}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="canMoveRight"
+                class="cursor-pointer gap-2"
+                @click="emit('moveColumn', { id: column.id, direction: 'right' })"
+              >
+                <ArrowRight class="h-3.5 w-3.5" />
+                <span>{{ t('tasks.moveColumnRight') }}</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -273,6 +317,7 @@ function onDragEnd(event: any) {
             @archive="(id) => emit('archiveTask', id)"
             @delete="(id) => emit('deleteTask', id)"
             @edit="(t) => emit('editTask', t)"
+            @toggle-complete="(t) => emit('toggleComplete', t)"
           />
         </div>
 

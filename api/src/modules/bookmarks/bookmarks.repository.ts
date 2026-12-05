@@ -10,13 +10,17 @@ import type { BookmarkWithRelations } from './dto/bookmark.response.js';
 const bookmarkInclude = {
   tags: { include: { tag: true } },
   tasks: { select: { taskId: true } },
+  snapshot: { select: { bookmarkId: true } },
 } satisfies Prisma.BookmarkInclude;
 
 export interface BookmarkListFilters {
   collectionId?: string;
+  uncategorized?: boolean;
   tag?: string;
   search?: string;
   previewStatus?: 'PENDING' | 'READY' | 'FAILED' | 'MANUAL';
+  isRead?: boolean;
+  isFavorite?: boolean;
   page?: number;
   limit?: number;
 }
@@ -25,7 +29,10 @@ export interface CreateBookmarkInput {
   url: string;
   title?: string | null;
   description?: string | null;
+  imageUrl?: string | null;
+  faviconUrl?: string | null;
   collectionId?: string | null;
+  previewStatus?: 'PENDING' | 'MANUAL';
   tags: string[];
 }
 
@@ -39,6 +46,9 @@ export interface UpdateBookmarkInput {
   previewStatus?: 'PENDING' | 'READY' | 'FAILED' | 'MANUAL';
   previewError?: string | null;
   lastPreviewAt?: Date | null;
+  isRead?: boolean;
+  isFavorite?: boolean;
+  aiSummary?: string | null;
   tags?: string[];
 }
 
@@ -58,14 +68,26 @@ export class BookmarksRepository {
     filters: BookmarkListFilters,
   ): Promise<{ items: BookmarkWithRelations[]; total: number }> {
     const where: Prisma.BookmarkWhereInput = { workspaceId };
-    if (filters.collectionId) {
+    if (filters.uncategorized) {
+      where.collectionId = null;
+    } else if (filters.collectionId) {
       where.collectionId = filters.collectionId;
     }
     if (filters.tag) {
-      where.tags = { some: { tag: { name: filters.tag } } };
+      where.tags = {
+        some: {
+          tag: { name: { equals: filters.tag, mode: 'insensitive' } },
+        },
+      };
     }
     if (filters.previewStatus) {
       where.previewStatus = filters.previewStatus;
+    }
+    if (filters.isRead !== undefined) {
+      where.isRead = filters.isRead;
+    }
+    if (filters.isFavorite !== undefined) {
+      where.isFavorite = filters.isFavorite;
     }
     const search = filters.search?.trim();
     if (search) {
@@ -127,8 +149,10 @@ export class BookmarksRepository {
           url: input.url,
           title: input.title ?? null,
           description: input.description ?? null,
+          imageUrl: input.imageUrl ?? null,
+          faviconUrl: input.faviconUrl ?? null,
           collectionId: input.collectionId ?? null,
-          previewStatus: 'PENDING',
+          previewStatus: input.previewStatus ?? 'PENDING',
         },
       });
       await this.replaceTags(tx, bookmarkId, workspaceId, input.tags);
@@ -165,6 +189,9 @@ export class BookmarksRepository {
         data.previewError = input.previewError;
       if (input.lastPreviewAt !== undefined)
         data.lastPreviewAt = input.lastPreviewAt;
+      if (input.isRead !== undefined) data.isRead = input.isRead;
+      if (input.isFavorite !== undefined) data.isFavorite = input.isFavorite;
+      if (input.aiSummary !== undefined) data.aiSummary = input.aiSummary;
 
       if (Object.keys(data).length > 0) {
         await tx.bookmark.update({ where: { id }, data });
@@ -191,11 +218,11 @@ export class BookmarksRepository {
           workspaceId,
           targetType: 'BOOKMARK',
           targetId: id,
-          status: 'PENDING',
+          status: { in: ['PENDING', 'PROCESSING'] },
         },
         data: { status: 'CANCELLED', cancelledAt: new Date() },
       });
-      await tx.bookmark.delete({ where: { id } });
+      await tx.bookmark.deleteMany({ where: { id, workspaceId } });
     });
     return true;
   }
@@ -338,6 +365,71 @@ export class BookmarksRepository {
     return true;
   }
 
+  findReaderSnapshot(workspaceId: string, bookmarkId: string) {
+    return this.prisma.bookmark.findFirst({
+      where: { id: bookmarkId, workspaceId },
+      select: {
+        id: true,
+        title: true,
+        url: true,
+        aiSummary: true,
+        snapshot: true,
+      },
+    });
+  }
+
+  async upsertSnapshot(
+    bookmarkId: string,
+    snapshot: {
+      markdownContent: string;
+      contentText: string;
+      wordCount: number;
+      readingMinutes: number;
+    },
+  ): Promise<void> {
+    await this.prisma.bookmarkSnapshot.upsert({
+      where: { bookmarkId },
+      create: {
+        bookmarkId,
+        markdownContent: snapshot.markdownContent,
+        contentText: snapshot.contentText,
+        wordCount: snapshot.wordCount,
+        readingMinutes: snapshot.readingMinutes,
+        capturedAt: new Date(),
+      },
+      update: {
+        markdownContent: snapshot.markdownContent,
+        contentText: snapshot.contentText,
+        wordCount: snapshot.wordCount,
+        readingMinutes: snapshot.readingMinutes,
+        capturedAt: new Date(),
+      },
+    });
+  }
+
+  findByUrl(
+    workspaceId: string,
+    url: string,
+  ): Promise<BookmarkWithRelations | null> {
+    return this.prisma.bookmark.findFirst({
+      where: { workspaceId, url },
+      include: bookmarkInclude,
+    });
+  }
+
+  listTags(workspaceId: string) {
+    return this.prisma.tag.findMany({
+      where: {
+        workspaceId,
+        bookmarks: { some: {} },
+      },
+      include: {
+        _count: { select: { bookmarks: true } },
+      },
+      orderBy: [{ bookmarks: { _count: 'desc' } }, { name: 'asc' }],
+    });
+  }
+
   // ------------------------------------------------------------------ helpers
 
   private async replaceTags(
@@ -351,19 +443,17 @@ export class BookmarksRepository {
       return;
     }
 
-    const tagIds: string[] = [];
-    for (const name of tags) {
-      const tag = await tx.tag.upsert({
-        where: { workspaceId_name: { workspaceId, name } },
-        create: { id: newId(), workspaceId, name },
-        update: {},
-        select: { id: true },
-      });
-      tagIds.push(tag.id);
-    }
+    await tx.tag.createMany({
+      data: tags.map((name) => ({ id: newId(), workspaceId, name })),
+      skipDuplicates: true,
+    });
+    const rows = await tx.tag.findMany({
+      where: { workspaceId, name: { in: [...tags] } },
+      select: { id: true },
+    });
 
     await tx.bookmarkTag.createMany({
-      data: tagIds.map((tagId) => ({ bookmarkId, tagId })),
+      data: rows.map((row) => ({ bookmarkId, tagId: row.id })),
       skipDuplicates: true,
     });
   }

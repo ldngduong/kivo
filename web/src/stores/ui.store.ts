@@ -9,6 +9,7 @@ export const useUiStore = defineStore('ui', () => {
 
   // Trạng thái Quick Search Dialog (Command Palette)
   const isQuickSearchOpen = ref(false)
+  const isInboxOpen = ref(false)
 
   // Quản lý Dark/Light mode qua VueUse (Tự động thêm/bỏ class 'dark' trên thẻ <html>)
   const isDark = useDark({
@@ -22,6 +23,12 @@ export const useUiStore = defineStore('ui', () => {
   // Ngôn ngữ hiện tại
   const currentLocale = useStorage<'vi' | 'en'>('kivo-locale', 'vi')
 
+  function syncDocumentLang(lang: 'vi' | 'en') {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang
+    }
+  }
+
   // Đồng bộ i18n global ngay khi khởi tạo
   if (i18n.global.locale) {
     if ('value' in i18n.global.locale) {
@@ -30,6 +37,7 @@ export const useUiStore = defineStore('ui', () => {
       (i18n.global.locale as any) = currentLocale.value
     }
   }
+  syncDocumentLang(currentLocale.value)
 
   function toggleSidebar() {
     isSidebarCollapsed.value = !isSidebarCollapsed.value
@@ -47,11 +55,20 @@ export const useUiStore = defineStore('ui', () => {
     isQuickSearchOpen.value = !isQuickSearchOpen.value
   }
 
+  function openInbox() {
+    isInboxOpen.value = true
+  }
+
+  function toggleInbox() {
+    isInboxOpen.value = !isInboxOpen.value
+  }
+
   function changeLocale(newLocale: 'vi' | 'en') {
     currentLocale.value = newLocale
     if (typeof window !== 'undefined') {
       localStorage.setItem('kivo-locale', newLocale)
     }
+    syncDocumentLang(newLocale)
     if (i18n.global.locale) {
       if ('value' in i18n.global.locale) {
         i18n.global.locale.value = newLocale
@@ -64,12 +81,15 @@ export const useUiStore = defineStore('ui', () => {
   return {
     isSidebarCollapsed,
     isQuickSearchOpen,
+    isInboxOpen,
     isDark,
     currentLocale,
     toggleSidebar,
     openQuickSearch,
     closeQuickSearch,
     toggleQuickSearch,
+    openInbox,
+    toggleInbox,
     toggleDark,
     changeLocale,
   }

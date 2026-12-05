@@ -33,7 +33,12 @@ export class ChecklistController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateChecklistItemDto,
   ): Promise<ChecklistItemResponseDto> {
-    return this.tasksService.updateChecklistItem(user.workspaceId, id, body);
+    return this.tasksService.updateChecklistItem(
+      user.workspaceId,
+      user.id,
+      id,
+      body,
+    );
   }
 
   @Delete(':id')
@@ -44,6 +49,6 @@ export class ChecklistController {
     @CurrentUser() user: SessionUser,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<void> {
-    await this.tasksService.removeChecklistItem(user.workspaceId, id);
+    await this.tasksService.removeChecklistItem(user.workspaceId, user.id, id);
   }
 }

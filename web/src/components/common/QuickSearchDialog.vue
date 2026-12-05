@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { refDebounced } from '@vueuse/core'
@@ -7,8 +7,14 @@ import {
   Search,
   X,
   Loader2,
+  CalendarDays,
   KanbanSquare,
   Bookmark as BookmarkIcon,
+  Bell,
+  FileText,
+  Inbox,
+  SunMoon,
+  Languages,
   Settings as SettingsIcon,
   CheckCircle2,
   Circle,
@@ -28,6 +34,8 @@ import {
   searchAll,
   type TaskSearchResult,
   type BookmarkSearchResult,
+  type ReminderSearchResult,
+  type NoteSearchResult,
 } from '@/features/search/api/search.api'
 import { useUiStore } from '@/stores/ui.store'
 
@@ -60,6 +68,8 @@ const listContainerRef = ref<HTMLDivElement | null>(null)
 
 const tasks = ref<TaskSearchResult[]>([])
 const bookmarks = ref<BookmarkSearchResult[]>([])
+const reminders = ref<ReminderSearchResult[]>([])
+const notes = ref<NoteSearchResult[]>([])
 
 const activeIndex = ref(0)
 
@@ -72,13 +82,28 @@ interface NavigationItem {
 }
 
 interface SelectableItem {
-  type: 'task' | 'bookmark' | 'navigation'
+  type: 'task' | 'bookmark' | 'reminder' | 'note' | 'command' | 'navigation'
   id: string
   data: any
   action: () => void
 }
 
+interface CommandItem {
+  id: string
+  labelKey: string
+  keywords: string[]
+  icon: any
+  run: () => void
+}
+
 const staticNavItems: NavigationItem[] = [
+  {
+    type: 'navigation',
+    id: 'nav-today',
+    title: 'nav.today',
+    route: '/today',
+    icon: CalendarDays,
+  },
   {
     type: 'navigation',
     id: 'nav-tasks',
@@ -95,6 +120,20 @@ const staticNavItems: NavigationItem[] = [
   },
   {
     type: 'navigation',
+    id: 'nav-notes',
+    title: 'nav.notes',
+    route: '/notes',
+    icon: FileText,
+  },
+  {
+    type: 'navigation',
+    id: 'nav-reminders',
+    title: 'nav.reminders',
+    route: '/reminders',
+    icon: Bell,
+  },
+  {
+    type: 'navigation',
     id: 'nav-settings',
     title: 'nav.settings',
     route: '/settings',
@@ -102,7 +141,57 @@ const staticNavItems: NavigationItem[] = [
   },
 ]
 
+const commandItems: CommandItem[] = [
+  {
+    id: 'cmd-inbox',
+    labelKey: 'quickSearch.cmdQuickCapture',
+    keywords: ['inbox', 'capture', 'ghi nhanh', 'hop thu'],
+    icon: Inbox,
+    run: () => {
+      closeDialog()
+      uiStore.openInbox()
+    },
+  },
+  {
+    id: 'cmd-theme',
+    labelKey: 'quickSearch.cmdToggleTheme',
+    keywords: ['theme', 'dark', 'light', 'giao dien', 'toi', 'sang'],
+    icon: SunMoon,
+    run: () => {
+      closeDialog()
+      uiStore.toggleDark()
+    },
+  },
+  {
+    id: 'cmd-lang',
+    labelKey: 'quickSearch.cmdSwitchLang',
+    keywords: ['language', 'locale', 'ngon ngu', 'english', 'viet'],
+    icon: Languages,
+    run: () => {
+      closeDialog()
+      const next = uiStore.currentLocale === 'vi' ? 'en' : 'vi'
+      locale.value = next
+      uiStore.changeLocale(next)
+    },
+  },
+]
+
+const isCommandMode = computed(() => searchQuery.value.trim().startsWith('>'))
+const normalizedCommandQuery = computed(() =>
+  searchQuery.value.trim().replace(/^>\s*/, '').toLowerCase(),
+)
+
+const matchedCommands = computed(() => {
+  const q = normalizedCommandQuery.value
+  if (!q) return commandItems
+  return commandItems.filter((cmd) => {
+    const label = t(cmd.labelKey).toLowerCase()
+    return label.includes(q) || cmd.keywords.some((k) => k.includes(q))
+  })
+})
+
 const matchedNavItems = computed(() => {
+  if (isCommandMode.value) return []
   const query = searchQuery.value.trim().toLowerCase()
   if (!query) {
     return staticNavItems
@@ -112,12 +201,20 @@ const matchedNavItems = computed(() => {
     return (
       label.includes(query) ||
       item.route.toLowerCase().includes(query) ||
+      (query.includes('today') && item.id.includes('today')) ||
+      (query.includes('hom nay') && item.id.includes('today')) ||
       (query.includes('task') && item.id.includes('tasks')) ||
       (query.includes('cong viec') && item.id.includes('tasks')) ||
       (query.includes('công việc') && item.id.includes('tasks')) ||
       (query.includes('bookmark') && item.id.includes('bookmarks')) ||
       (query.includes('dau trang') && item.id.includes('bookmarks')) ||
       (query.includes('dấu trang') && item.id.includes('bookmarks')) ||
+      (query.includes('note') && item.id.includes('notes')) ||
+      (query.includes('ghi chu') && item.id.includes('notes')) ||
+      (query.includes('ghi chú') && item.id.includes('notes')) ||
+      (query.includes('reminder') && item.id.includes('reminders')) ||
+      (query.includes('nhac') && item.id.includes('reminders')) ||
+      (query.includes('nhắc') && item.id.includes('reminders')) ||
       (query.includes('setting') && item.id.includes('settings')) ||
       (query.includes('cai dat') && item.id.includes('settings')) ||
       (query.includes('cài đặt') && item.id.includes('settings'))
@@ -128,7 +225,19 @@ const matchedNavItems = computed(() => {
 const flatItems = computed<SelectableItem[]>(() => {
   const list: SelectableItem[] = []
 
-  // Khi có từ khóa tìm kiếm: ưu tiên Tasks -> Bookmarks -> Navigation
+  if (isCommandMode.value) {
+    for (const cmd of matchedCommands.value) {
+      list.push({
+        type: 'command',
+        id: cmd.id,
+        data: cmd,
+        action: cmd.run,
+      })
+    }
+    return list
+  }
+
+  // Khi có từ khóa tìm kiếm: ưu tiên Tasks -> Bookmarks -> Reminders -> Notes -> Commands -> Navigation
   if (searchQuery.value.trim().length > 0) {
     for (const task of tasks.value) {
       list.push({
@@ -154,6 +263,39 @@ const flatItems = computed<SelectableItem[]>(() => {
       })
     }
 
+    for (const reminder of reminders.value) {
+      list.push({
+        type: 'reminder',
+        id: `reminder-${reminder.id}`,
+        data: reminder,
+        action: () => {
+          closeDialog()
+          router.push('/reminders')
+        },
+      })
+    }
+
+    for (const note of notes.value) {
+      list.push({
+        type: 'note',
+        id: `note-${note.id}`,
+        data: note,
+        action: () => {
+          closeDialog()
+          router.push(`/notes?noteId=${encodeURIComponent(note.id)}`)
+        },
+      })
+    }
+
+    for (const cmd of matchedCommands.value) {
+      list.push({
+        type: 'command',
+        id: cmd.id,
+        data: cmd,
+        action: cmd.run,
+      })
+    }
+
     for (const nav of matchedNavItems.value) {
       list.push({
         type: 'navigation',
@@ -166,7 +308,7 @@ const flatItems = computed<SelectableItem[]>(() => {
       })
     }
   } else {
-    // Khi rỗng: hiển thị danh sách điều hướng nhanh
+    // Khi rỗng: hiển thị danh sách điều hướng nhanh + lệnh nhanh
     for (const nav of matchedNavItems.value) {
       list.push({
         type: 'navigation',
@@ -176,6 +318,14 @@ const flatItems = computed<SelectableItem[]>(() => {
           closeDialog()
           router.push(nav.route)
         },
+      })
+    }
+    for (const cmd of commandItems) {
+      list.push({
+        type: 'command',
+        id: cmd.id,
+        data: cmd,
+        action: cmd.run,
       })
     }
   }
@@ -189,12 +339,25 @@ watch(flatItems, () => {
   }
 })
 
+let searchSeq = 0
+let focusTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearFocusTimer() {
+  if (focusTimer !== null) {
+    clearTimeout(focusTimer)
+    focusTimer = null
+  }
+}
+
 // Trigger search when query changes
 watch(debouncedQuery, async (query) => {
+  const seq = ++searchSeq
   const term = query.trim()
-  if (!term) {
+  if (!term || term.startsWith('>')) {
     tasks.value = []
     bookmarks.value = []
+    reminders.value = []
+    notes.value = []
     isSearching.value = false
     return
   }
@@ -202,15 +365,23 @@ watch(debouncedQuery, async (query) => {
   isSearching.value = true
   try {
     const res = await searchAll({ q: term, type: 'all', limit: 15 })
+    if (seq !== searchSeq) return
     tasks.value = res.tasks || []
     bookmarks.value = res.bookmarks || []
+    reminders.value = res.reminders || []
+    notes.value = res.notes || []
     activeIndex.value = 0
   } catch (err) {
+    if (seq !== searchSeq) return
     console.error('Lỗi tìm kiếm nhanh:', err)
     tasks.value = []
     bookmarks.value = []
+    reminders.value = []
+    notes.value = []
   } finally {
-    isSearching.value = false
+    if (seq === searchSeq) {
+      isSearching.value = false
+    }
   }
 })
 
@@ -218,19 +389,32 @@ watch(debouncedQuery, async (query) => {
 watch(
   () => props.open,
   (isOpen) => {
+    clearFocusTimer()
+    searchSeq += 1
     if (isOpen) {
       searchQuery.value = ''
       tasks.value = []
       bookmarks.value = []
+      reminders.value = []
+      notes.value = []
+      isSearching.value = false
       activeIndex.value = 0
       nextTick(() => {
-        setTimeout(() => {
+        focusTimer = setTimeout(() => {
           inputRef.value?.focus()
+          focusTimer = null
         }, 50)
       })
+    } else {
+      isSearching.value = false
     }
   },
 )
+
+onUnmounted(() => {
+  searchSeq += 1
+  clearFocusTimer()
+})
 
 function closeDialog() {
   emit('update:open', false)
@@ -293,7 +477,7 @@ function openExternalUrl(e: MouseEvent, url: string) {
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent
-      class="p-0 max-w-2xl overflow-hidden gap-0 border-border/80 bg-background/95 backdrop-blur-md shadow-2xl rounded-2xl"
+      class="p-0 sm:max-w-2xl overflow-hidden gap-0 border-border/80 bg-background/95 backdrop-blur-md shadow-2xl rounded-2xl"
       :show-close-button="false"
     >
       <DialogHeader class="sr-only">
@@ -338,7 +522,13 @@ function openExternalUrl(e: MouseEvent, url: string) {
       >
         <!-- Khi đang tìm kiếm lần đầu và chưa có kết quả nào -->
         <div
-          v-if="isSearching && tasks.length === 0 && bookmarks.length === 0"
+          v-if="
+            isSearching &&
+            tasks.length === 0 &&
+            bookmarks.length === 0 &&
+            reminders.length === 0 &&
+            notes.length === 0
+          "
           class="py-12 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2"
         >
           <Loader2 class="h-5 w-5 animate-spin text-primary" />
@@ -352,7 +542,10 @@ function openExternalUrl(e: MouseEvent, url: string) {
             !isSearching &&
             tasks.length === 0 &&
             bookmarks.length === 0 &&
-            matchedNavItems.length === 0
+            reminders.length === 0 &&
+            notes.length === 0 &&
+            matchedNavItems.length === 0 &&
+            matchedCommands.length === 0
           "
           class="py-12 text-center flex flex-col items-center justify-center px-4"
         >
@@ -490,6 +683,114 @@ function openExternalUrl(e: MouseEvent, url: string) {
                 >
                   <ExternalLink class="h-3 w-3" />
                 </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Nhóm: Nhắc nhở (Reminders) -->
+          <div v-if="reminders.length > 0" class="py-2 first:pt-1">
+            <div class="px-2 py-1 text-xs font-semibold text-muted-foreground flex items-center justify-between">
+              <span>{{ t('quickSearch.remindersGroup') }}</span>
+              <span class="text-[10px] font-normal text-muted-foreground/70">{{ reminders.length }}</span>
+            </div>
+            <div class="space-y-0.5 mt-1">
+              <div
+                v-for="reminder in reminders"
+                :key="reminder.id"
+                :data-active="flatItems[activeIndex]?.id === `reminder-${reminder.id}`"
+                class="group flex items-start gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors text-sm select-none"
+                :class="
+                  flatItems[activeIndex]?.id === `reminder-${reminder.id}`
+                    ? 'bg-accent text-accent-foreground shadow-xs'
+                    : 'hover:bg-muted/60 text-foreground'
+                "
+                @click="
+                  closeDialog();
+                  router.push('/reminders');
+                "
+                @mouseenter="
+                  activeIndex = flatItems.findIndex((it) => it.id === `reminder-${reminder.id}`)
+                "
+              >
+                <Bell class="mt-0.5 h-4 w-4 text-primary shrink-0" />
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium truncate text-sm">{{ reminder.title }}</span>
+                    <span class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground shrink-0">
+                      <Clock class="h-2.5 w-2.5" />
+                      {{ formatDate(reminder.scheduledAt) }}
+                    </span>
+                  </div>
+                </div>
+                <ArrowRight class="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground shrink-0 self-center" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Nhóm: Ghi chú (Notes) -->
+          <div v-if="notes.length > 0" class="py-2 first:pt-1">
+            <div class="px-2 py-1 text-xs font-semibold text-muted-foreground flex items-center justify-between">
+              <span>{{ t('quickSearch.notesGroup') }}</span>
+              <span class="text-[10px] font-normal text-muted-foreground/70">{{ notes.length }}</span>
+            </div>
+            <div class="space-y-0.5 mt-1">
+              <div
+                v-for="note in notes"
+                :key="note.id"
+                :data-active="flatItems[activeIndex]?.id === `note-${note.id}`"
+                class="group flex items-start gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors text-sm select-none"
+                :class="
+                  flatItems[activeIndex]?.id === `note-${note.id}`
+                    ? 'bg-accent text-accent-foreground shadow-xs'
+                    : 'hover:bg-muted/60 text-foreground'
+                "
+                @click="
+                  closeDialog();
+                  router.push(`/notes?noteId=${encodeURIComponent(note.id)}`);
+                "
+                @mouseenter="
+                  activeIndex = flatItems.findIndex((it) => it.id === `note-${note.id}`)
+                "
+              >
+                <FileText class="mt-0.5 h-4 w-4 text-muted-foreground shrink-0" />
+                <div class="flex-1 min-w-0">
+                  <span class="font-medium truncate text-sm block">{{ note.title }}</span>
+                  <p v-if="note.snippet" class="text-xs text-muted-foreground truncate mt-0.5">
+                    {{ note.snippet }}
+                  </p>
+                </div>
+                <ArrowRight class="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground shrink-0 self-center" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Nhóm: Lệnh nhanh (Commands) -->
+          <div v-if="matchedCommands.length > 0" class="py-2 first:pt-1">
+            <div class="px-2 py-1 text-xs font-semibold text-muted-foreground">
+              {{ t('quickSearch.commandsGroup') }}
+            </div>
+            <div class="space-y-0.5 mt-1">
+              <div
+                v-for="cmd in matchedCommands"
+                :key="cmd.id"
+                :data-active="flatItems[activeIndex]?.id === cmd.id"
+                class="group flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer transition-colors text-sm select-none"
+                :class="
+                  flatItems[activeIndex]?.id === cmd.id
+                    ? 'bg-accent text-accent-foreground shadow-xs'
+                    : 'hover:bg-muted/60 text-foreground'
+                "
+                @click="cmd.run()"
+                @mouseenter="activeIndex = flatItems.findIndex((it) => it.id === cmd.id)"
+              >
+                <component
+                  :is="cmd.icon"
+                  class="h-4 w-4 text-primary shrink-0"
+                />
+                <span class="flex-1 font-medium text-sm">
+                  {{ t(cmd.labelKey) }}
+                </span>
+                <ArrowRight class="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground shrink-0" />
               </div>
             </div>
           </div>

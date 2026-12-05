@@ -25,15 +25,27 @@ export class ExtractMetadataResponseDto {
   @ApiProperty({ nullable: true, example: 'Fetch API - Web APIs | MDN' })
   title!: string | null;
 
-  @ApiProperty({ nullable: true, example: 'The Fetch API provides a JavaScript interface...' })
+  @ApiProperty({
+    nullable: true,
+    example: 'The Fetch API provides a JavaScript interface...',
+  })
   description!: string | null;
 
-  @ApiProperty({ nullable: true, example: 'https://developer.mozilla.org/mdn-social-share.png' })
+  @ApiProperty({
+    nullable: true,
+    example: 'https://developer.mozilla.org/mdn-social-share.png',
+  })
   imageUrl!: string | null;
 
-  @ApiProperty({ nullable: true, example: 'https://developer.mozilla.org/favicon.ico' })
+  @ApiProperty({
+    nullable: true,
+    example: 'https://developer.mozilla.org/favicon.ico',
+  })
   faviconUrl!: string | null;
 
-  @ApiPropertyOptional({ nullable: true, example: 'Không thể trích xuất nội dung từ Facebook.' })
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'Không thể trích xuất nội dung từ Facebook.',
+  })
   error?: string | null;
 }

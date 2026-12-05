@@ -3,7 +3,7 @@ import type { CheckboxRootProps } from "reka-ui"
 import { computed, type HTMLAttributes } from "vue"
 import { Check } from "@lucide/vue"
 import { cn } from "cn"
-import { CheckboxIndicator, CheckboxRoot, useForwardPropsEmits } from "reka-ui"
+import { CheckboxIndicator, CheckboxRoot, useForwardProps } from "reka-ui"
 
 const props = defineProps<
   CheckboxRootProps & {
@@ -24,7 +24,7 @@ const delegatedProps = computed(() => {
   }
 })
 
-const forwarded = useForwardPropsEmits(delegatedProps, emits)
+const forwarded = useForwardProps(delegatedProps)
 
 function handleUpdate(val: boolean | 'indeterminate') {
   emits('update:modelValue', val)

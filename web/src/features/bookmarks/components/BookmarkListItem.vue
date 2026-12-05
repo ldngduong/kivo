@@ -2,13 +2,20 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  AlertCircle,
+  Bell,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  CheckSquare2,
+  Copy,
   ExternalLink,
+  Loader2,
   MoreHorizontal,
   Pencil,
-  Trash2,
-  Copy,
   RotateCw,
-  Check,
+  Star,
+  Trash2,
 } from 'lucide-vue-next'
 import {
   DropdownMenu,
@@ -28,6 +35,11 @@ const emit = defineEmits<{
   edit: [bookmark: BookmarkDto]
   delete: [id: string]
   refresh: [id: string]
+  'open-reader': [bookmark: BookmarkDto]
+  'toggle-favorite': [bookmark: BookmarkDto]
+  'toggle-read': [bookmark: BookmarkDto]
+  'create-task': [bookmark: BookmarkDto]
+  'add-reminder': [bookmark: BookmarkDto]
   'select-tag': [tag: string]
   'select-collection': [collectionId: string]
 }>()
@@ -80,6 +92,20 @@ function getCollectionName(id: string | null) {
           <span class="text-[11px] text-muted-foreground truncate hidden sm:inline">
             • {{ extractDomain(bookmark.url) }}
           </span>
+          <Loader2
+            v-if="bookmark.previewStatus === 'PENDING'"
+            class="h-3 w-3 animate-spin text-muted-foreground shrink-0"
+            :title="t('bookmarks.previewPending')"
+          />
+          <button
+            v-else-if="bookmark.previewStatus === 'FAILED'"
+            type="button"
+            class="inline-flex items-center gap-0.5 text-[10px] text-amber-600 dark:text-amber-400 hover:underline shrink-0 cursor-pointer"
+            :title="bookmark.previewError || t('bookmarks.previewFailed')"
+            @click.stop="emit('refresh', bookmark.id)"
+          >
+            <AlertCircle class="h-3 w-3" />
+          </button>
         </div>
         <p
           v-if="bookmark.description"
@@ -113,7 +139,24 @@ function getCollectionName(id: string | null) {
         </span>
       </div>
 
-      <!-- Action: Open icon -->
+      <!-- Quick actions: Favorite, Reader, Open -->
+      <button
+        type="button"
+        class="p-1 rounded hover:bg-muted transition-colors cursor-pointer"
+        :class="bookmark.isFavorite ? 'text-amber-400' : 'text-muted-foreground hover:text-amber-400'"
+        :title="t('bookmarks.reader.favorite')"
+        @click.stop="emit('toggle-favorite', bookmark)"
+      >
+        <Star class="h-3.5 w-3.5" :class="bookmark.isFavorite ? 'fill-amber-400' : ''" />
+      </button>
+      <button
+        type="button"
+        class="p-1 rounded hover:bg-muted text-muted-foreground hover:text-primary cursor-pointer"
+        :title="t('bookmarks.reader.open')"
+        @click.stop="emit('open-reader', bookmark)"
+      >
+        <BookOpen class="h-3.5 w-3.5" />
+      </button>
       <button
         type="button"
         class="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
@@ -134,7 +177,15 @@ function getCollectionName(id: string | null) {
               <MoreHorizontal class="h-3.5 w-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" class="w-44 rounded-lg">
+          <DropdownMenuContent align="end" class="w-48 rounded-lg">
+            <DropdownMenuItem @click="emit('open-reader', bookmark)" class="cursor-pointer text-xs gap-2">
+              <BookOpen class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ t('bookmarks.reader.open') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="emit('toggle-read', bookmark)" class="cursor-pointer text-xs gap-2">
+              <CheckCircle2 class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ bookmark.isRead ? t('bookmarks.reader.markUnread') : t('bookmarks.reader.markRead') }}</span>
+            </DropdownMenuItem>
             <DropdownMenuItem @click="openUrl" class="cursor-pointer text-xs gap-2">
               <ExternalLink class="h-3.5 w-3.5 text-muted-foreground" />
               <span>{{ t('bookmarks.openInNewTab') }}</span>
@@ -147,6 +198,14 @@ function getCollectionName(id: string | null) {
             <DropdownMenuItem @click="emit('refresh', bookmark.id)" class="cursor-pointer text-xs gap-2">
               <RotateCw class="h-3.5 w-3.5 text-muted-foreground" />
               <span>{{ t('bookmarks.refreshPreview') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="emit('create-task', bookmark)" class="cursor-pointer text-xs gap-2">
+              <CheckSquare2 class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ t('bookmarks.createTaskFromBookmark') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="emit('add-reminder', bookmark)" class="cursor-pointer text-xs gap-2">
+              <Bell class="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{{ t('reminders.shortLabel') }}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem @click="emit('edit', bookmark)" class="cursor-pointer text-xs gap-2">

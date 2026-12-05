@@ -78,7 +78,7 @@ export class TasksController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateTaskDto,
   ): Promise<TaskResponseDto> {
-    return this.tasksService.update(user.workspaceId, id, body);
+    return this.tasksService.update(user.workspaceId, user.id, id, body);
   }
 
   @Delete(':id')
@@ -92,7 +92,7 @@ export class TasksController {
     @CurrentUser() user: SessionUser,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<void> {
-    await this.tasksService.remove(user.workspaceId, id);
+    await this.tasksService.remove(user.workspaceId, user.id, id);
   }
 
   @Post(':id/archive')

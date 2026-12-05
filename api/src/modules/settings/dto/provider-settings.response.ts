@@ -38,6 +38,9 @@ export class R2ProviderStatusDto extends ProviderStatusDto {
   @ApiProperty({ nullable: true, example: '••••260d' })
   accountIdHint!: string | null;
 
+  @ApiProperty({ nullable: true, example: '••••4f7c' })
+  accessKeyIdHint!: string | null;
+
   @ApiProperty({ nullable: true, example: 'https://pub-xxxx.r2.dev' })
   publicBaseUrl!: string | null;
 }
@@ -45,6 +48,20 @@ export class R2ProviderStatusDto extends ProviderStatusDto {
 export class FirecrawlProviderStatusDto extends ProviderStatusDto {
   @ApiProperty({ nullable: true, example: 'https://api.firecrawl.dev' })
   apiUrl!: string | null;
+}
+
+export class AiProviderStatusDto extends ProviderStatusDto {
+  @ApiProperty({ example: false })
+  enabled!: boolean;
+
+  @ApiProperty({ nullable: true, example: 'openai' })
+  provider!: string | null;
+
+  @ApiProperty({ nullable: true, example: 'https://api.openai.com/v1' })
+  baseUrl!: string | null;
+
+  @ApiProperty({ nullable: true, example: 'gpt-4o-mini' })
+  model!: string | null;
 }
 
 export class ProviderSettingsResponseDto {
@@ -59,6 +76,9 @@ export class ProviderSettingsResponseDto {
 
   @ApiProperty({ type: FirecrawlProviderStatusDto })
   firecrawl!: FirecrawlProviderStatusDto;
+
+  @ApiProperty({ type: AiProviderStatusDto })
+  ai!: AiProviderStatusDto;
 }
 
 export class ProviderTestResponseDto {
@@ -83,5 +103,6 @@ export function toProviderSettingsResponse(
     telegram: status.telegram,
     r2: status.r2,
     firecrawl: status.firecrawl,
+    ai: status.ai,
   };
 }

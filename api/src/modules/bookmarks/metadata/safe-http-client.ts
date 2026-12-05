@@ -151,8 +151,10 @@ function requestOnce(
 
         const contentEncoding = String(
           response.headers['content-encoding'] ?? 'identity',
-        );
-        if (contentEncoding !== 'identity') {
+        )
+          .trim()
+          .toLowerCase();
+        if (contentEncoding !== '' && contentEncoding !== 'identity') {
           response.resume();
           fail(
             new MetadataFetchError(
@@ -162,6 +164,21 @@ function requestOnce(
             ),
           );
           return;
+        }
+
+        if (statusCode >= 200 && statusCode < 300) {
+          const contentType = String(response.headers['content-type'] ?? '');
+          if (!/text\/html|application\/xhtml\+xml/i.test(contentType)) {
+            response.resume();
+            fail(
+              new MetadataFetchError(
+                'The URL does not point to an HTML page',
+                'unsupported_content',
+                false,
+              ),
+            );
+            return;
+          }
         }
 
         const chunks: Buffer[] = [];
@@ -283,13 +300,34 @@ export async function fetchHtml(
   options: SafeFetchOptions,
 ): Promise<SafeFetchResult> {
   let current = parseSafeHttpUrl(rawUrl);
+  const deadline = Date.now() + options.timeoutMs;
 
   for (let hop = 0; hop <= options.maxRedirects; hop += 1) {
+    const remainingBeforeDns = deadline - Date.now();
+    if (remainingBeforeDns <= 0) {
+      throw new MetadataFetchError(
+        'The page took too long to respond',
+        'timeout',
+        true,
+      );
+    }
     await assertHostIsPublic(current);
+
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new MetadataFetchError(
+        'The page took too long to respond',
+        'timeout',
+        true,
+      );
+    }
 
     let result: { response: IncomingMessage; body: Buffer };
     try {
-      result = await requestOnce(current, options);
+      result = await requestOnce(current, {
+        ...options,
+        timeoutMs: remainingMs,
+      });
     } catch (error) {
       if (error instanceof MetadataFetchError) {
         throw error;

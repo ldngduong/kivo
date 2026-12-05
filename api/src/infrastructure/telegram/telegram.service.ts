@@ -50,12 +50,9 @@ export class TelegramService {
       const description = redactSecrets(
         payload?.description ?? `HTTP ${response.status}`,
       );
-      // 400/403/404 mean the destination or the bot is unusable; retrying
+      // 4xx (except 429) mean the bot token or destination is unusable; retrying
       // cannot fix that. 429 and 5xx are transient.
-      const permanent =
-        response.status === 400 ||
-        response.status === 403 ||
-        response.status === 404;
+      const permanent = response.status !== 429 && response.status < 500;
       const retryAfterSeconds = payload?.parameters?.retry_after;
       throw new DeliveryError(
         `Telegram rejected the message: ${description}`,

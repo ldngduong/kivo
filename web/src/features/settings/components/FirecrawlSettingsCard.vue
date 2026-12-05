@@ -36,16 +36,14 @@ const testUrl = ref('')
 watch(
   () => props.firecrawlSettings,
   (firecrawl) => {
-    if (firecrawl?.apiUrl) {
-      apiUrl.value = firecrawl.apiUrl
-    }
+    apiUrl.value = firecrawl?.apiUrl || ''
   },
   { immediate: true },
 )
 
 async function handleSave() {
   if (!apiKey.value.trim() && !props.firecrawlSettings?.configured) {
-    emit('error', t('settings.firecrawl.apiKeyLabel'))
+    emit('error', t('settings.firecrawl.apiKeyRequired'))
     return
   }
   try {

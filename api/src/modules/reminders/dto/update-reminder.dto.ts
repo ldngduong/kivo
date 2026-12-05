@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsISO8601,
   IsOptional,
   IsString,
   Matches,
@@ -40,4 +41,24 @@ export class UpdateReminderDto {
   @IsString()
   @MaxLength(64)
   timezone?: string;
+
+  @ApiPropertyOptional({
+    example: 'FREQ=DAILY',
+    description: 'Set to null to stop recurring',
+    maxLength: 256,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(256)
+  recurrenceRule?: string | null;
+
+  @ApiPropertyOptional({
+    format: 'date-time',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  recurrenceEndAt?: string | null;
 }

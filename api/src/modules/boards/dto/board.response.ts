@@ -14,6 +14,9 @@ export class BoardColumnResponseDto {
   @ApiProperty({ example: 0 })
   position!: number;
 
+  @ApiProperty({ example: false })
+  isDoneColumn!: boolean;
+
   @ApiProperty({ example: 3, description: 'Number of tasks in this column' })
   taskCount!: number;
 }
@@ -45,6 +48,7 @@ export function toColumnResponse(
     id: column.id,
     name: column.name,
     position: column.position,
+    isDoneColumn: column.isDoneColumn,
     taskCount: column._count?.tasks ?? 0,
   };
 }

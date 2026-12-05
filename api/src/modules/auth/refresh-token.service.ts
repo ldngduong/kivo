@@ -5,7 +5,8 @@ import { RedisService } from '../../infrastructure/redis/redis.service.js';
 
 const REFRESH_KEY_PREFIX = 'myworkspace:refresh:';
 const USED_KEY_PREFIX = 'myworkspace:refresh-used:';
-const REVOKED_FAMILY_PREFIX = 'myworkspace:refresh-family-revoked:';
+export const REVOKED_FAMILY_PREFIX = 'myworkspace:refresh-family-revoked:';
+export const USER_REVOKED_BEFORE_PREFIX = 'myworkspace:user-revoked-before:';
 
 /**
  * Two parallel requests may both present the same (still valid) refresh cookie,
@@ -20,6 +21,7 @@ const hashToken = (token: string): string =>
 interface StoredRefreshToken {
   userId: string;
   familyId: string;
+  issuedAt?: number;
   expiresAt: string;
   /** Hard cap for the whole rotation chain, independent of rotations. */
   familyExpiresAt: string;
@@ -91,6 +93,7 @@ export class RefreshTokenService {
     const record: StoredRefreshToken = {
       userId,
       familyId,
+      issuedAt: now,
       expiresAt: new Date(expiresAt).toISOString(),
       familyExpiresAt: new Date(familyExpiresAt).toISOString(),
     };
@@ -145,6 +148,14 @@ export class RefreshTokenService {
       return null;
     }
 
+    const revokedBeforeRaw = await this.redis.get(
+      USER_REVOKED_BEFORE_PREFIX + record.userId,
+    );
+    if (revokedBeforeRaw && (record.issuedAt ?? 0) < Number(revokedBeforeRaw)) {
+      await this.redis.delete(REFRESH_KEY_PREFIX + id);
+      return null;
+    }
+
     // Only one caller can delete the key; that caller owns the rotation.
     const claimed = await this.redis.deleteCount(REFRESH_KEY_PREFIX + id);
     if (claimed === 0) {
@@ -173,6 +184,25 @@ export class RefreshTokenService {
       familyId: record.familyId,
       familyExpiresAt: Date.parse(record.familyExpiresAt),
     };
+  }
+
+  /** Returns true when `token` was just rotated within the concurrency grace window. */
+  async isInConcurrentGraceWindow(token: string): Promise<boolean> {
+    const usedRaw = await this.redis.get(USED_KEY_PREFIX + hashToken(token));
+    if (!usedRaw) {
+      return false;
+    }
+    const used = this.parseUsed(usedRaw);
+    return Boolean(used && Date.now() - used.usedAt <= CONCURRENT_GRACE_MS);
+  }
+
+  /** Revokes all sessions and refresh tokens issued before `timestampMs` for a user. */
+  async revokeUserBefore(userId: string, timestampMs: number): Promise<void> {
+    await this.redis.set(
+      USER_REVOKED_BEFORE_PREFIX + userId,
+      String(timestampMs),
+      this.config.refreshTokenTtlMs,
+    );
   }
 
   /** Revokes the token's whole family (logout, replay detection). */

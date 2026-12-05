@@ -27,6 +27,13 @@ export class RemindersQueue {
   ) {}
 
   async schedule(reminder: { id: string; scheduledAt: Date }): Promise<void> {
+    const jobId = `reminder:${reminder.id}:${reminder.scheduledAt.getTime()}`;
+    const existing = await this.queue.getJob(jobId);
+    if (existing && (await existing.isFailed())) {
+      // Remove stale failed job so reconciliation can re-enqueue cleanly.
+      await existing.remove();
+    }
+
     const delay = Math.max(0, reminder.scheduledAt.getTime() - Date.now());
     await this.queue.add(
       JOB_DELIVER_REMINDER,
@@ -35,7 +42,7 @@ export class RemindersQueue {
         scheduledAt: reminder.scheduledAt.toISOString(),
       },
       {
-        jobId: `reminder:${reminder.id}:${reminder.scheduledAt.getTime()}`,
+        jobId,
         delay,
         attempts: REMINDER_JOB_ATTEMPTS,
         backoff: { type: 'exponential', delay: REMINDER_JOB_BACKOFF_MS },
@@ -43,5 +50,13 @@ export class RemindersQueue {
         removeOnFail: { age: 7 * 24 * 60 * 60, count: 1_000 },
       },
     );
+  }
+
+  async cancel(reminderId: string, scheduledAt: Date): Promise<void> {
+    const jobId = `reminder:${reminderId}:${scheduledAt.getTime()}`;
+    const existing = await this.queue.getJob(jobId);
+    if (existing) {
+      await existing.remove().catch(() => undefined);
+    }
   }
 }

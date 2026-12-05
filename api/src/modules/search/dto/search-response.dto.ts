@@ -1,5 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
-import type { Bookmark, Task } from '../../../generated/prisma/client.js';
+import type {
+  Bookmark,
+  Note,
+  Reminder,
+  Task,
+} from '../../../generated/prisma/client.js';
 
 export class TaskSearchResultDto {
   @ApiProperty({ format: 'uuid' })
@@ -42,9 +47,48 @@ export class BookmarkSearchResultDto {
 
   @ApiProperty({
     nullable: true,
-    description: 'First 160 characters of the description',
+    description: 'First 160 characters of the description or snapshot match',
   })
   snippet!: string | null;
+}
+
+export class ReminderSearchResultDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Submit tax report' })
+  title!: string;
+
+  @ApiProperty({ enum: ['TASK', 'BOOKMARK', 'STANDALONE'] })
+  targetType!: string;
+
+  @ApiProperty({ format: 'uuid', nullable: true })
+  targetId!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  scheduledAt!: string;
+
+  @ApiProperty({
+    enum: ['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'CANCELLED'],
+  })
+  status!: string;
+}
+
+export class NoteSearchResultDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Architecture meeting notes' })
+  title!: string;
+
+  @ApiProperty({ example: false })
+  isPinned!: boolean;
+
+  @ApiProperty({ nullable: true })
+  snippet!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  updatedAt!: string;
 }
 
 export class SearchResponseDto {
@@ -56,6 +100,12 @@ export class SearchResponseDto {
 
   @ApiProperty({ type: [BookmarkSearchResultDto] })
   bookmarks!: BookmarkSearchResultDto[];
+
+  @ApiProperty({ type: [ReminderSearchResultDto] })
+  reminders!: ReminderSearchResultDto[];
+
+  @ApiProperty({ type: [NoteSearchResultDto] })
+  notes!: NoteSearchResultDto[];
 }
 
 const snippet = (value: string | null): string | null =>
@@ -74,13 +124,36 @@ export function toTaskSearchResult(task: Task): TaskSearchResultDto {
 }
 
 export function toBookmarkSearchResult(
-  bookmark: Bookmark,
+  bookmark: Bookmark & { snippetOverride?: string | null },
 ): BookmarkSearchResultDto {
   return {
     id: bookmark.id,
     title: bookmark.title,
     url: bookmark.url,
     faviconUrl: bookmark.faviconUrl,
-    snippet: snippet(bookmark.description),
+    snippet: bookmark.snippetOverride ?? snippet(bookmark.description),
+  };
+}
+
+export function toReminderSearchResult(
+  reminder: Reminder,
+): ReminderSearchResultDto {
+  return {
+    id: reminder.id,
+    title: reminder.title,
+    targetType: reminder.targetType,
+    targetId: reminder.targetId,
+    scheduledAt: reminder.scheduledAt.toISOString(),
+    status: reminder.status,
+  };
+}
+
+export function toNoteSearchResult(note: Note): NoteSearchResultDto {
+  return {
+    id: note.id,
+    title: note.title,
+    isPinned: note.isPinned,
+    snippet: snippet(note.content || null),
+    updatedAt: note.updatedAt.toISOString(),
   };
 }

@@ -1,13 +1,24 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { type Readable } from 'node:stream';
+import {
+  AppException,
+  ErrorCode,
+  notFound,
+} from '../../common/errors/app-exception.js';
+import { describeError } from '../../common/utils/redact.js';
 import { AppConfigService } from '../../config/configuration.js';
 import { ProviderConfigService } from '../settings/provider-config.service.js';
+
+const R2_ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
+const MAX_CACHED_CLIENTS = 16;
 
 export interface UploadedFileDto {
   fieldname?: string;
@@ -18,35 +29,87 @@ export interface UploadedFileDto {
   buffer: Buffer;
 }
 
+/**
+ * Validates that a storage object key belongs strictly to `uploads/${userId}/`
+ * with no traversal segments or control characters.
+ */
+export function assertOwnedStorageKey(userId: string, rawKey: string): string {
+  const key = rawKey.replace(/^\/+/, '');
+  if (
+    !key ||
+    key.includes('..') ||
+    key.includes('\\') ||
+    key.includes('\0') ||
+    !key.startsWith(`uploads/${userId}/`)
+  ) {
+    throw notFound('Storage file not found');
+  }
+  return key;
+}
+
 @Injectable()
-export class StorageService {
+export class StorageService implements OnModuleDestroy {
   private readonly logger = new Logger(StorageService.name);
+  private readonly clients = new Map<string, S3Client>();
 
   constructor(
     private readonly config: AppConfigService,
     private readonly providerConfig: ProviderConfigService,
   ) {}
 
+  onModuleDestroy(): void {
+    for (const client of this.clients.values()) {
+      client.destroy();
+    }
+    this.clients.clear();
+  }
+
   /**
-   * Tạo S3Client kết nối tới Cloudflare R2
-   * Ưu tiên lấy cấu hình từ Settings người dùng, nếu chưa có thì fallback về .env toàn hệ thống.
+   * Reuses an S3Client keyed by credential fingerprint to avoid leaking HTTP
+   * keep-alive agents per request.
    */
   private async getClientAndBucket(userId: string) {
     const r2 = await this.providerConfig.getR2(userId);
     if (!r2) {
-      throw new Error(
-        'Cloudflare R2 chưa được cấu hình. Vui lòng kiểm tra biến môi trường R2 hoặc cài đặt trong Settings.',
+      throw new AppException(
+        ErrorCode.ChannelNotConfigured,
+        'Cloudflare R2 is not configured. Configure it in Settings or via environment variables.',
+        400,
       );
     }
 
-    const client = new S3Client({
-      region: 'auto',
-      endpoint: `https://${r2.accountId}.r2.cloudflarestorage.com`,
-      credentials: {
-        accessKeyId: r2.accessKeyId,
-        secretAccessKey: r2.secretAccessKey,
-      },
-    });
+    const accountId = r2.accountId.trim();
+    if (!R2_ACCOUNT_ID_PATTERN.test(accountId)) {
+      throw new AppException(
+        ErrorCode.ChannelNotConfigured,
+        'Invalid Cloudflare R2 Account ID configuration.',
+        400,
+      );
+    }
+
+    const fingerprint = createHash('sha256')
+      .update(`${accountId}:${r2.accessKeyId}:${r2.secretAccessKey}`)
+      .digest('hex');
+
+    let client = this.clients.get(fingerprint);
+    if (!client) {
+      if (this.clients.size >= MAX_CACHED_CLIENTS) {
+        const oldestKey = this.clients.keys().next().value;
+        if (oldestKey) {
+          this.clients.get(oldestKey)?.destroy();
+          this.clients.delete(oldestKey);
+        }
+      }
+      client = new S3Client({
+        region: 'auto',
+        endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: r2.accessKeyId,
+          secretAccessKey: r2.secretAccessKey,
+        },
+      });
+      this.clients.set(fingerprint, client);
+    }
 
     return {
       client,
@@ -55,26 +118,24 @@ export class StorageService {
     };
   }
 
-  /**
-   * Upload file lên Cloudflare R2
-   */
   async upload(
     userId: string,
     file: UploadedFileDto,
   ): Promise<{ url: string; key: string }> {
-    const { client, bucket, publicBaseUrl } = await this.getClientAndBucket(userId);
+    const { client, bucket, publicBaseUrl } =
+      await this.getClientAndBucket(userId);
 
-    // Chuẩn hóa tên file và tạo unique key
     const extByMime: Record<string, string> = {
       'image/jpeg': '.jpg',
       'image/png': '.png',
       'image/webp': '.webp',
       'image/gif': '.gif',
     };
-    const baseName = file.originalname
-      .replace(/\.[^.]+$/, '')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 64) || 'image';
+    const baseName =
+      file.originalname
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 64) || 'image';
     const ext = extByMime[file.mimetype] || '.bin';
     const key = `uploads/${userId}/${Date.now()}-${baseName}${ext}`;
 
@@ -87,28 +148,58 @@ export class StorageService {
       }),
     );
 
-    // Nếu có publicBaseUrl (ví dụ https://pub-xxxx.r2.dev hoặc custom domain) thì dùng luôn
-    // Nếu chưa có, trả về đường dẫn API proxy /api/v1/storage/file/${key}
-    let url: string;
-    if (publicBaseUrl && publicBaseUrl.trim()) {
-      url = `${publicBaseUrl.replace(/\/+$/, '')}/${key}`;
-    } else {
-      url = `/api/v1/storage/file/${key}`;
-    }
+    const url =
+      publicBaseUrl && publicBaseUrl.trim()
+        ? `${publicBaseUrl.replace(/\/+$/, '')}/${key}`
+        : `/api/v1/storage/file/${key}`;
 
     return { url, key };
   }
 
-  /**
-   * Lấy file từ Cloudflare R2 để stream về client
-   */
-  async getFileStream(
+  async uploadRawObject(
     userId: string,
     key: string,
-  ): Promise<{ stream: Readable; contentType: string; contentLength?: number }> {
-    if (!key.startsWith(`uploads/${userId}/`)) {
-      throw new NotFoundException('Không tìm thấy tệp tin trên lưu trữ.');
+    buffer: Buffer,
+    contentType: string,
+  ): Promise<void> {
+    const { client, bucket } = await this.getClientAndBucket(userId);
+    await client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  async deleteRawObject(userId: string, key: string): Promise<boolean> {
+    try {
+      const { client, bucket } = await this.getClientAndBucket(userId);
+      await client.send(
+        new DeleteObjectCommand({
+          Bucket: bucket,
+          Key: key,
+        }),
+      );
+      return true;
+    } catch (err) {
+      this.logger.warn(
+        `Failed to delete R2 object ${key}: ${describeError(err)}`,
+      );
+      return false;
     }
+  }
+
+  async getFileStream(
+    userId: string,
+    rawKey: string,
+  ): Promise<{
+    stream: Readable;
+    contentType: string;
+    contentLength?: number;
+  }> {
+    const key = assertOwnedStorageKey(userId, rawKey);
     const { client, bucket } = await this.getClientAndBucket(userId);
 
     try {
@@ -125,14 +216,11 @@ export class StorageService {
         contentLength: response.ContentLength,
       };
     } catch (err) {
-      this.logger.error(`Không thể đọc file ${key} từ R2:`, err);
-      throw new NotFoundException('Không tìm thấy tệp tin trên lưu trữ.');
+      this.logger.warn(`Cannot read R2 object ${key}: ${describeError(err)}`);
+      throw notFound('Storage file not found');
     }
   }
 
-  /**
-   * Trích xuất key R2 từ URL hoặc URI
-   */
   extractKeyFromUrl(url: string): string | null {
     if (!url) return null;
     const prefix = 'uploads/';
@@ -143,17 +231,47 @@ export class StorageService {
     return null;
   }
 
-  /**
-   * Xóa file khỏi Cloudflare R2
-   */
+  async listObjects(
+    userId: string,
+    prefix: string,
+  ): Promise<Array<{ key: string; lastModified?: Date; size?: number }>> {
+    const { client, bucket } = await this.getClientAndBucket(userId);
+    const items: Array<{ key: string; lastModified?: Date; size?: number }> =
+      [];
+    let continuationToken: string | undefined;
+
+    for (let page = 0; page < 20; page += 1) {
+      const res = await client.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const obj of res.Contents ?? []) {
+        if (obj.Key) {
+          items.push({
+            key: obj.Key,
+            lastModified: obj.LastModified,
+            size: obj.Size,
+          });
+        }
+      }
+      if (!res.IsTruncated || !res.NextContinuationToken) {
+        break;
+      }
+      continuationToken = res.NextContinuationToken;
+    }
+
+    return items;
+  }
+
   async deleteFile(
     userId: string,
-    key: string,
+    rawKey: string,
     options?: { throwOnError?: boolean },
   ): Promise<boolean> {
-    if (!key.startsWith(`uploads/${userId}/`)) {
-      throw new NotFoundException('Không tìm thấy tệp tin trên lưu trữ.');
-    }
+    const key = assertOwnedStorageKey(userId, rawKey);
     try {
       const { client, bucket } = await this.getClientAndBucket(userId);
       await client.send(
@@ -164,7 +282,9 @@ export class StorageService {
       );
       return true;
     } catch (err) {
-      this.logger.warn(`Lỗi khi xóa file ${key} từ R2:`, err);
+      this.logger.warn(
+        `Failed to delete R2 object ${key}: ${describeError(err)}`,
+      );
       if (options?.throwOnError) {
         throw err;
       }

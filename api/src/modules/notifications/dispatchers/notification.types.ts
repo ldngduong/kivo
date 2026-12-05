@@ -1,3 +1,10 @@
+export interface ReminderTargetMeta {
+  priority?: string;
+  dueAt?: string | null;
+  checklistProgress?: string | null;
+  bookmarkUrl?: string | null;
+}
+
 /** The notification payload built from a due reminder. */
 export interface ReminderNotification {
   reminderId: string;
@@ -9,6 +16,8 @@ export interface ReminderNotification {
   targetType?: string;
   targetId?: string | null;
   workspaceId?: string;
+  locale?: 'vi' | 'en';
+  targetMeta?: ReminderTargetMeta;
 }
 
 export interface WebhookDeliveryTarget {

@@ -42,6 +42,7 @@ export function setupApplication(
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'content-type',
+      'authorization',
       'x-request-id',
       'x-workspace-id',
       'accept-language',
@@ -49,5 +50,7 @@ export function setupApplication(
     maxAge: 600,
   });
 
-  setupSwagger(app, config);
+  if (!config.isProduction || process.env.ENABLE_SWAGGER === 'true') {
+    setupSwagger(app, config);
+  }
 }

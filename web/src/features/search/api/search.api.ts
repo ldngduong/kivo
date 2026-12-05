@@ -18,15 +18,35 @@ export interface BookmarkSearchResult {
   snippet: string | null
 }
 
+export interface ReminderSearchResult {
+  id: string
+  title: string
+  targetType: string
+  targetId: string | null
+  scheduledAt: string
+  status: string
+}
+
+export interface NoteSearchResult {
+  id: string
+  title: string
+  isPinned: boolean
+  snippet: string | null
+  updatedAt: string
+}
+
 export interface SearchResponse {
   query: string
   tasks: TaskSearchResult[]
   bookmarks: BookmarkSearchResult[]
+  reminders?: ReminderSearchResult[]
+  notes?: NoteSearchResult[]
 }
 
 export interface SearchParams {
   q: string
-  type?: 'all' | 'tasks' | 'bookmarks'
+  type?: 'all' | 'tasks' | 'bookmarks' | 'reminders' | 'notes'
+  includeArchived?: boolean
   limit?: number
 }
 

@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { AppConfigService } from '../../config/configuration.js';
+import { describeError } from '../../common/utils/redact.js';
 
 /**
  * Redis client shared by the session store, idempotency keys and the queue
@@ -19,7 +20,7 @@ export class RedisService implements OnModuleDestroy {
     });
     this.client.on('error', (error: Error) => {
       // Log once per error event; ioredis keeps retrying in the background.
-      this.logger.warn(`Redis error: ${error.message}`);
+      this.logger.warn(`Redis error: ${describeError(error)}`);
     });
   }
 

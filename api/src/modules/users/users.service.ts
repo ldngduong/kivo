@@ -6,7 +6,11 @@ import type {
 } from './users.repository.js';
 import { UsersRepository } from './users.repository.js';
 import type { SessionUser } from '../../common/types/request-context.js';
-import { badRequest, ErrorCode, notFound } from '../../common/errors/app-exception.js';
+import {
+  badRequest,
+  ErrorCode,
+  notFound,
+} from '../../common/errors/app-exception.js';
 import { isValidTimeZone } from '../../common/utils/time-zone.js';
 import { cleanText } from '../../common/utils/text.js';
 
@@ -58,9 +62,17 @@ export class UsersService {
 
   async updateProfile(
     userId: string,
-    input: { displayName?: string; timezone?: string },
+    input: {
+      displayName?: string;
+      timezone?: string;
+      preferredLocale?: 'vi' | 'en';
+    },
   ): Promise<UserWithWorkspace> {
-    const data: { displayName?: string; timezone?: string } = {};
+    const data: {
+      displayName?: string;
+      timezone?: string;
+      preferredLocale?: string;
+    } = {};
 
     if (input.displayName !== undefined) {
       const displayName = cleanText(input.displayName, 80);
@@ -81,6 +93,10 @@ export class UsersService {
       data.timezone = input.timezone;
     }
 
+    if (input.preferredLocale !== undefined) {
+      data.preferredLocale = input.preferredLocale;
+    }
+
     return this.usersRepository.updateProfile(userId, data);
   }
 }
@@ -98,7 +114,7 @@ export function toSessionUser(
   if (requestedWorkspaceId) {
     const matched = user.workspaces.find((w) => w.id === requestedWorkspaceId);
     if (!matched) {
-      throw notFound('Workspace not found');
+      throw notFound('Workspace not found', ErrorCode.WorkspaceNotFound);
     }
     activeWs = matched;
   }
@@ -108,6 +124,7 @@ export function toSessionUser(
     email: user.email,
     displayName: user.displayName,
     timezone: user.timezone,
+    preferredLocale: user.preferredLocale ?? 'vi',
     workspaceId: activeWs.id,
   };
 }

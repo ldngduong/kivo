@@ -30,9 +30,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       workspaces.value = list
 
       if (list.length > 0) {
-        const stillExists = list.some((w) => w.id === currentWorkspaceId.value)
-        if (!currentWorkspaceId.value || !stillExists) {
-          switchWorkspace(list[0].id, false)
+        const previousId = currentWorkspaceId.value
+        const stillExists = list.some((w) => w.id === previousId)
+        if (!previousId || !stillExists) {
+          switchWorkspace(list[0].id, Boolean(previousId) || isInitialized.value)
         }
       }
       isInitialized.value = true
@@ -49,8 +50,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     currentWorkspaceId.value = workspaceId
     localStorage.setItem(STORAGE_KEY, workspaceId)
 
+    void queryClient.cancelQueries()
     if (invalidate) {
-      queryClient.invalidateQueries()
+      void queryClient.invalidateQueries()
+    }
+  }
+
+  function reset() {
+    workspaces.value = []
+    currentWorkspaceId.value = ''
+    isInitialized.value = false
+    isLoading.value = false
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEY)
     }
   }
 
@@ -87,5 +99,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     createWorkspace,
     updateWorkspace,
     deleteWorkspace,
+    reset,
   }
 })

@@ -31,6 +31,7 @@ import { CreateBookmarkDto } from './dto/create-bookmark.dto.js';
 import { UpdateBookmarkDto } from './dto/update-bookmark.dto.js';
 import { ListBookmarksQueryDto } from './dto/list-bookmarks-query.dto.js';
 import { BookmarkResponseDto } from './dto/bookmark.response.js';
+import { BookmarkReaderResponseDto } from './dto/bookmark-reader.response.js';
 import {
   ExtractMetadataDto,
   ExtractMetadataResponseDto,
@@ -77,7 +78,7 @@ export class BookmarksController {
     @CurrentUser() user: SessionUser,
     @Body() body: CreateBookmarkDto,
   ): Promise<BookmarkResponseDto> {
-    return this.bookmarksService.create(user.workspaceId, body);
+    return this.bookmarksService.create(user.workspaceId, body, user.id);
   }
 
   @Get(':id')
@@ -102,7 +103,7 @@ export class BookmarksController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateBookmarkDto,
   ): Promise<BookmarkResponseDto> {
-    return this.bookmarksService.update(user.workspaceId, id, body);
+    return this.bookmarksService.update(user.workspaceId, id, body, user.id);
   }
 
   @Delete(':id')
@@ -132,6 +133,35 @@ export class BookmarksController {
     @CurrentUser() user: SessionUser,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<BookmarkResponseDto> {
-    return this.bookmarksService.refreshPreview(user.workspaceId, id);
+    return this.bookmarksService.refreshPreview(user.workspaceId, id, user.id);
+  }
+
+  @Get(':id/reader')
+  @ApiOperation({ summary: 'Get offline readable snapshot for a bookmark' })
+  @ApiOkResponse({ type: BookmarkReaderResponseDto })
+  reader(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<BookmarkReaderResponseDto> {
+    return this.bookmarksService.getReader(user.workspaceId, id);
+  }
+
+  @Post(':id/snapshot')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Capture or refresh offline article snapshot' })
+  @ApiOkResponse({ type: BookmarkReaderResponseDto })
+  captureSnapshot(
+    @CurrentUser() user: SessionUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('accept-language') acceptLanguage?: string,
+  ): Promise<BookmarkReaderResponseDto> {
+    const locale = resolveLocale(acceptLanguage);
+    return this.bookmarksService.captureSnapshot(
+      user.workspaceId,
+      id,
+      user.id,
+      locale,
+    );
   }
 }

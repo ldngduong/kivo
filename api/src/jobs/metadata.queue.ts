@@ -11,6 +11,7 @@ import {
 export interface MetadataJobData {
   bookmarkId: string;
   workspaceId: string;
+  userId?: string;
   /** The URL as it was when the job was scheduled; re-checked by the worker. */
   url: string;
   requestedAt: string;
@@ -31,6 +32,7 @@ export class MetadataQueue {
   async enqueue(input: {
     bookmarkId: string;
     workspaceId: string;
+    userId?: string;
     url: string;
   }): Promise<void> {
     const requestedAt = new Date().toISOString();

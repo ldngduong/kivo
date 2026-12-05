@@ -14,7 +14,11 @@ import {
 import {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
+  TASK_DUE_FILTERS,
+  TASK_PRIORITIES,
   TASK_STATUS_FILTERS,
+  type TaskDueFilter,
+  type TaskPriorityValue,
   type TaskStatusFilter,
 } from '../task.constants.js';
 
@@ -50,10 +54,31 @@ export class ListTasksQueryDto {
   status?: TaskStatusFilter;
 
   @ApiPropertyOptional({
-    description: 'When true, returns archived tasks; defaults to false (active tasks only)',
+    enum: TASK_PRIORITIES,
+    description: 'Filter by task priority',
   })
   @IsOptional()
-  @Transform(({ value }) => value === 'true' || value === true)
+  @IsIn(TASK_PRIORITIES)
+  priority?: TaskPriorityValue;
+
+  @ApiPropertyOptional({
+    enum: TASK_DUE_FILTERS,
+    description: 'Filter by due-date window (overdue, today, upcoming, none)',
+  })
+  @IsOptional()
+  @IsIn(TASK_DUE_FILTERS)
+  due?: TaskDueFilter;
+
+  @ApiPropertyOptional({
+    description:
+      'When true, returns archived tasks; defaults to false (active tasks only)',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === true || value === 'true') return true;
+    if (value === false || value === 'false') return false;
+    return value;
+  })
   @IsBoolean()
   archived?: boolean;
 

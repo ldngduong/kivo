@@ -22,6 +22,8 @@ export function useCreateBookmark() {
     mutationFn: (input: CreateBookmarkInput) => createBookmark(input),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: bookmarkKeys.all })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collectionsAll })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.tagsAll })
     },
   })
 }
@@ -33,6 +35,8 @@ export function useUpdateBookmark() {
       updateBookmark(id, input),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: bookmarkKeys.all })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collectionsAll })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.tagsAll })
     },
   })
 }
@@ -43,6 +47,8 @@ export function useDeleteBookmark() {
     mutationFn: (id: string) => deleteBookmark(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: bookmarkKeys.all })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collectionsAll })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.tagsAll })
     },
   })
 }
@@ -62,7 +68,7 @@ export function useCreateCollection() {
   return useMutation({
     mutationFn: (input: CreateCollectionInput) => createCollection(input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collections })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collectionsAll })
     },
   })
 }
@@ -73,7 +79,7 @@ export function useUpdateCollection() {
     mutationFn: ({ id, input }: { id: string; input: UpdateCollectionInput }) =>
       updateCollection(id, input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collections })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collectionsAll })
     },
   })
 }
@@ -84,6 +90,8 @@ export function useDeleteCollection() {
     mutationFn: (id: string) => deleteCollection(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: bookmarkKeys.all })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.collectionsAll })
+      queryClient.invalidateQueries({ queryKey: bookmarkKeys.tagsAll })
     },
   })
 }

@@ -1,11 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { WorkspaceWithCounts } from './workspaces.repository.js';
 import { WorkspacesRepository } from './workspaces.repository.js';
-import {
-  badRequest,
-  forbidden,
-  notFound,
-} from '../../common/errors/app-exception.js';
+import { badRequest, notFound } from '../../common/errors/app-exception.js';
 import type {
   CreateWorkspaceDto,
   UpdateWorkspaceDto,
@@ -24,11 +20,8 @@ export class WorkspacesService {
     ownerId?: string,
   ): Promise<WorkspaceWithCounts> {
     const workspace = await this.workspacesRepository.findById(workspaceId);
-    if (!workspace) {
-      throw notFound('Không tìm thấy không gian làm việc');
-    }
-    if (ownerId && workspace.ownerId !== ownerId) {
-      throw forbidden('Bạn không có quyền truy cập không gian làm việc này');
+    if (!workspace || (ownerId && workspace.ownerId !== ownerId)) {
+      throw notFound('Workspace not found');
     }
     return workspace;
   }
@@ -45,19 +38,23 @@ export class WorkspacesService {
     ownerId: string,
     dto: UpdateWorkspaceDto,
   ): Promise<WorkspaceWithCounts> {
-    await this.getById(workspaceId, ownerId);
-    return this.workspacesRepository.update(
-      workspaceId,
-      dto.name ?? 'Untitled Workspace',
-    );
+    const existing = await this.getById(workspaceId, ownerId);
+    if (dto.name === undefined) {
+      return existing;
+    }
+    return this.workspacesRepository.update(workspaceId, dto.name);
   }
 
   async delete(workspaceId: string, ownerId: string): Promise<void> {
-    await this.getById(workspaceId, ownerId);
-    const count = await this.workspacesRepository.countByOwnerId(ownerId);
-    if (count <= 1) {
-      throw badRequest('Không thể xóa không gian làm việc duy nhất');
+    const outcome = await this.workspacesRepository.deleteOwned(
+      workspaceId,
+      ownerId,
+    );
+    if (outcome === 'not_found') {
+      throw notFound('Workspace not found');
     }
-    await this.workspacesRepository.delete(workspaceId);
+    if (outcome === 'last_workspace') {
+      throw badRequest('Cannot delete the only workspace');
+    }
   }
 }

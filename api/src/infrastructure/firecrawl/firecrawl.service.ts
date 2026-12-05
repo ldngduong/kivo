@@ -1,7 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { describeError, redactSecrets } from '../../common/utils/redact.js';
+import { cleanText } from '../../common/utils/text.js';
 import type { SupportedLocale } from '../../common/i18n/locale.helper.js';
 import { translate } from '../../common/i18n/messages.js';
+import {
+  parseSafeHttpUrl,
+  resolvePublicAddresses,
+  UnsafeUrlError,
+} from '../../modules/bookmarks/metadata/url-safety.js';
 import type {
   FirecrawlCredentials,
   FirecrawlExtractedResult,
@@ -9,6 +15,24 @@ import type {
 } from './firecrawl.types.js';
 
 const SCRAPE_TIMEOUT_MS = 20_000;
+
+function sanitizeOptionalHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 @Injectable()
 export class FirecrawlService {
@@ -23,6 +47,12 @@ export class FirecrawlService {
     locale: SupportedLocale = 'vi',
   ): Promise<FirecrawlExtractedResult> {
     const rawUrl = url.trim();
+    const safeTarget = parseSafeHttpUrl(rawUrl);
+    const targetAddrs = await resolvePublicAddresses(safeTarget.hostname);
+    if (targetAddrs.length === 0) {
+      throw new UnsafeUrlError('This host is not reachable from the server');
+    }
+
     const isFacebookOrInstagram =
       /^(https?:\/\/)?(www\.)?(facebook\.com|fb\.com|fb\.watch|instagram\.com)\b/i.test(
         rawUrl,
@@ -32,18 +62,26 @@ export class FirecrawlService {
       /\/+$/,
       '',
     );
-    const endpoint = `${baseUrl}/v2/scrape`;
+    const safeApiBase = parseSafeHttpUrl(baseUrl);
+    const apiBaseAddrs = await resolvePublicAddresses(safeApiBase.hostname);
+    if (apiBaseAddrs.length === 0) {
+      throw new UnsafeUrlError(
+        'Firecrawl API host is not reachable from the server',
+      );
+    }
+    const endpoint = `${safeApiBase.toString().replace(/\/+$/, '')}/v2/scrape`;
 
     let response: Response;
     try {
       response = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${credentials.apiKey.trim()}`,
         },
         body: JSON.stringify({
-          url: rawUrl,
+          url: safeTarget.toString(),
           formats: ['markdown', 'branding'],
           timeout: 15_000,
         }),
@@ -60,8 +98,7 @@ export class FirecrawlService {
 
     if (!response.ok) {
       const errPayload = (await response.json().catch(() => undefined)) as
-        | { error?: string; message?: string }
-        | undefined;
+        { error?: string; message?: string } | undefined;
       const rawErrorMsg = errPayload?.error || errPayload?.message || '';
 
       if (response.status === 401) {
@@ -145,11 +182,17 @@ export class FirecrawlService {
       }
     }
 
+    const rawMarkdown =
+      typeof payload.data?.markdown === 'string'
+        ? payload.data.markdown.trim().slice(0, 500_000)
+        : null;
+
     return {
-      title: title ? title.trim() : null,
-      description: description ? description.trim() : null,
-      imageUrl: imageUrl ? imageUrl.trim() : null,
-      faviconUrl: faviconUrl ? faviconUrl.trim() : null,
+      title: title ? cleanText(title, 300) : null,
+      description: description ? cleanText(description, 1000) : null,
+      imageUrl: sanitizeOptionalHttpUrl(imageUrl),
+      faviconUrl: sanitizeOptionalHttpUrl(faviconUrl),
+      markdown: rawMarkdown || null,
     };
   }
 }

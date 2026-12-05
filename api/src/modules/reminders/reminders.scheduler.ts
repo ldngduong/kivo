@@ -27,6 +27,7 @@ export class RemindersScheduler
   implements OnApplicationBootstrap, OnModuleDestroy
 {
   private readonly logger = new Logger(RemindersScheduler.name);
+  private isReconciling = false;
 
   constructor(
     private readonly schedulerRegistry: SchedulerRegistry,
@@ -54,6 +55,10 @@ export class RemindersScheduler
   }
 
   async reconcile(): Promise<void> {
+    if (this.isReconciling) {
+      return;
+    }
+    this.isReconciling = true;
     try {
       const released = await this.remindersRepository.releaseStaleProcessing(
         new Date(Date.now() - PROCESSING_STALE_MS),
@@ -67,20 +72,36 @@ export class RemindersScheduler
       const windowEnd = new Date(
         Date.now() + this.config.reminderReconcileIntervalMs * 2,
       );
-      const due = await this.remindersRepository.findPendingDue(
-        windowEnd,
-        RECONCILE_BATCH,
-      );
-      for (const reminder of due) {
-        await this.remindersQueue.schedule(reminder);
+      let cursorId: string | undefined;
+      let totalScheduled = 0;
+      const MAX_PAGES = 10;
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const due = await this.remindersRepository.findPendingDue(
+          windowEnd,
+          RECONCILE_BATCH,
+          cursorId,
+        );
+        if (due.length === 0) {
+          break;
+        }
+        for (const reminder of due) {
+          await this.remindersQueue.schedule(reminder);
+        }
+        totalScheduled += due.length;
+        if (due.length < RECONCILE_BATCH) {
+          break;
+        }
+        cursorId = due[due.length - 1]?.id;
       }
-      if (due.length > 0) {
-        this.logger.debug(`Reconciled ${due.length} pending reminder(s)`);
+      if (totalScheduled > 0) {
+        this.logger.debug(`Reconciled ${totalScheduled} pending reminder(s)`);
       }
     } catch (error) {
       this.logger.error(
         `Reminder reconciliation failed: ${describeError(error)}`,
       );
+    } finally {
+      this.isReconciling = false;
     }
   }
 }

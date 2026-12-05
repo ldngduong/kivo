@@ -135,10 +135,10 @@ describe('SessionService', () => {
 
   it('deletes a corrupted session record instead of trusting it', async () => {
     const { sessions, redis } = build();
-    const { session } = await sessions.create('user-1');
+    const { token, session } = await sessions.create('user-1');
     await redis.set(`myworkspace:session:${session.id}`, '{not-json', 60_000);
 
-    expect(await sessions.validate('whatever')).toBeNull();
-    expect(redis.raw(`myworkspace:session:${session.id}`)).toBe('{not-json');
+    expect(await sessions.validate(token)).toBeNull();
+    expect(redis.raw(`myworkspace:session:${session.id}`)).toBeUndefined();
   });
 });

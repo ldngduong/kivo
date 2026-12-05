@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Kivo Clipper",
+  "version": "1.0.0",
+  "description": "Save the active tab to Kivo Bookmarks or Quick-Capture Inbox using a scoped Personal Access Token.",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "action": {
+    "default_title": "Clip to Kivo",
+    "default_popup": "popup.html"
+  }
+}

@@ -84,6 +84,8 @@ describe('Global search', () => {
       query: 'nothing-matches-this',
       tasks: [],
       bookmarks: [],
+      reminders: [],
+      notes: [],
     });
   });
 
@@ -110,7 +112,7 @@ describe('Global search', () => {
   it('validates the search term', async () => {
     expect((await client().get('/api/v1/search')).status).toBe(400);
     expect((await client().get('/api/v1/search?q=')).status).toBe(400);
-    expect((await client().get('/api/v1/search?q=x&type=notes')).status).toBe(
+    expect((await client().get('/api/v1/search?q=x&type=invalid')).status).toBe(
       400,
     );
   });
