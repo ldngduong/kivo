@@ -20,7 +20,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import TaskChecklist from './TaskChecklist.vue'
 import TaskCoverSection from './TaskCoverSection.vue'
 import TaskAttachmentsSection from './TaskAttachmentsSection.vue'
-import { formatColumnName } from '../utils/task.utils'
+import { formatColumnName, isSupportedRasterImage } from '../utils/task.utils'
 import { renderMarkdown } from '@/lib/markdown'
 import { uploadImage } from '@/lib/api/storage.api'
 import { getApiErrorMessage } from '@/lib/api/api-error'
@@ -107,16 +107,23 @@ function clearLocalCover() {
   localCoverUrl.value = null
 }
 
-function handleCoverSelect(event: Event) {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file) return
-
+function applyCoverFile(file: File) {
+  if (!isSupportedRasterImage(file)) {
+    coverError.value = t('tasks.form.invalidImageType')
+    return
+  }
   coverError.value = ''
   clearLocalCover()
   coverFile.value = file
   localCoverUrl.value = URL.createObjectURL(file)
+}
+
+function handleCoverSelect(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
   target.value = ''
+  if (!file) return
+  applyCoverFile(file)
 }
 
 async function handleConfirmCoverUpload() {
@@ -208,6 +215,8 @@ defineExpose({ clearLocalCover })
               :local-cover-url="localCoverUrl"
               :is-uploading="isUploadingCover"
               @select-file="fileInputRef?.click()"
+              @drop-file="applyCoverFile"
+              @invalid-file="coverError = t('tasks.form.invalidImageType')"
               @preview="(url) => emit('preview', url)"
               @confirm-upload="handleConfirmCoverUpload"
               @cancel-local="clearLocalCover"

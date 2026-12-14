@@ -18,13 +18,19 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { http } from '@/lib/api/http-client'
 import { uploadImage } from '@/lib/api/storage.api'
 import { getApiErrorMessage } from '@/lib/api/api-error'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import TaskCoverLightbox from './TaskCoverLightbox.vue'
 import {
   useAddChecklistItem,
   useDeleteChecklistItem,
   useUpdateChecklistItem,
 } from '../mutations/task.mutations'
-import { resolveImageUrl } from '../utils/task.utils'
+import {
+  extractImageFromDataTransfer,
+  hasDraggedFiles,
+  isSupportedRasterImage,
+  resolveImageUrl,
+} from '../utils/task.utils'
 import type { ChecklistItemDto } from '../types/task.types'
 
 const props = defineProps<{
@@ -33,6 +39,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirmDialog()
 
 const addMutation = useAddChecklistItem()
 const updateMutation = useUpdateChecklistItem()
@@ -76,18 +83,78 @@ const percentage = computed(() => {
   return Math.round((completedCount.value / totalCount.value) * 100)
 })
 
-// Khi chọn file ảnh: chỉ tạo preview cục bộ, KHÔNG upload lên máy chủ ngay
-function handleFileSelected(event: Event) {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file) return
+const isNewItemDragOver = ref(false)
+let newItemDragDepth = 0
+const dragOverItemId = ref<string | null>(null)
+const itemDragDepths = new Map<string, number>()
 
+function stageNewItemFile(file: File) {
+  if (!isSupportedRasterImage(file)) {
+    checklistError.value = t('tasks.form.invalidImageType')
+    return
+  }
+  checklistError.value = ''
   if (localPreviewUrl.value) {
     URL.revokeObjectURL(localPreviewUrl.value)
   }
   selectedItemFile.value = file
   localPreviewUrl.value = URL.createObjectURL(file)
+}
+
+// Khi chọn file ảnh: chỉ tạo preview cục bộ, KHÔNG upload lên máy chủ ngay
+function handleFileSelected(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
   if (target) target.value = ''
+  if (!file) return
+  stageNewItemFile(file)
+}
+
+function handleNewItemDragEnter(event: DragEvent) {
+  if (isAdding.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  newItemDragDepth += 1
+  isNewItemDragOver.value = true
+}
+
+function handleNewItemDragOver(event: DragEvent) {
+  if (isAdding.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  isNewItemDragOver.value = true
+}
+
+function handleNewItemDragLeave(event: DragEvent) {
+  if (!isNewItemDragOver.value) return
+  event.preventDefault()
+  newItemDragDepth = Math.max(0, newItemDragDepth - 1)
+  if (newItemDragDepth === 0) {
+    isNewItemDragOver.value = false
+  }
+}
+
+function handleNewItemDrop(event: DragEvent) {
+  event.preventDefault()
+  newItemDragDepth = 0
+  isNewItemDragOver.value = false
+  if (isAdding.value) return
+  const { file, hadFiles } = extractImageFromDataTransfer(event.dataTransfer)
+  if (file) {
+    stageNewItemFile(file)
+  } else if (hadFiles) {
+    checklistError.value = t('tasks.form.invalidImageType')
+  }
+}
+
+function handleNewItemPaste(event: ClipboardEvent) {
+  if (isAdding.value) return
+  const { file } = extractImageFromDataTransfer(event.clipboardData)
+  if (file) {
+    event.preventDefault()
+    stageNewItemFile(file)
+  }
 }
 
 function handleRemoveSelectedFile() {
@@ -147,14 +214,20 @@ watch(
     checklistError.value = ''
     acceptingSuggestion.value = null
     uploadingItemId.value = null
+    isNewItemDragOver.value = false
+    newItemDragDepth = 0
+    dragOverItemId.value = null
+    itemDragDepths.clear()
   },
 )
 
-// Đối với việc con đã tồn tại: khi chọn ảnh mới cho mục này
-async function handleItemImageUpload(event: Event, item: ChecklistItemDto) {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file || uploadingItemId.value) return
+// Đối với việc con đã tồn tại: upload file ảnh mới (qua chọn file hoặc kéo-thả)
+async function uploadFileForItem(file: File, item: ChecklistItemDto) {
+  if (!isSupportedRasterImage(file)) {
+    checklistError.value = t('tasks.form.invalidImageType')
+    return
+  }
+  if (uploadingItemId.value) return
 
   checklistError.value = ''
   uploadingItemId.value = item.id
@@ -169,7 +242,57 @@ async function handleItemImageUpload(event: Event, item: ChecklistItemDto) {
     checklistError.value = getApiErrorMessage(err, t('tasks.form.uploadFailed'))
   } finally {
     uploadingItemId.value = null
-    if (target) target.value = ''
+  }
+}
+
+async function handleItemImageUpload(event: Event, item: ChecklistItemDto) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (target) target.value = ''
+  if (!file) return
+  await uploadFileForItem(file, item)
+}
+
+function handleItemDragEnter(event: DragEvent, itemId: string) {
+  if (uploadingItemId.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  const next = (itemDragDepths.get(itemId) ?? 0) + 1
+  itemDragDepths.set(itemId, next)
+  dragOverItemId.value = itemId
+}
+
+function handleItemDragOver(event: DragEvent, itemId: string) {
+  if (uploadingItemId.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  dragOverItemId.value = itemId
+}
+
+function handleItemDragLeave(event: DragEvent, itemId: string) {
+  const prev = itemDragDepths.get(itemId) ?? 0
+  if (prev === 0) return
+  event.preventDefault()
+  const next = Math.max(0, prev - 1)
+  itemDragDepths.set(itemId, next)
+  if (next === 0 && dragOverItemId.value === itemId) {
+    dragOverItemId.value = null
+  }
+}
+
+async function handleItemDrop(event: DragEvent, item: ChecklistItemDto) {
+  event.preventDefault()
+  itemDragDepths.set(item.id, 0)
+  if (dragOverItemId.value === item.id) {
+    dragOverItemId.value = null
+  }
+  if (uploadingItemId.value) return
+  const { file, hadFiles } = extractImageFromDataTransfer(event.dataTransfer)
+  if (file) {
+    await uploadFileForItem(file, item)
+  } else if (hadFiles) {
+    checklistError.value = t('tasks.form.invalidImageType')
   }
 }
 
@@ -212,7 +335,16 @@ function handleToggle(item: ChecklistItemDto, forceValue?: boolean) {
   )
 }
 
-function handleDelete(itemId: string) {
+async function handleDelete(item: ChecklistItemDto) {
+  const confirmed = await confirm({
+    title: t('tasks.checklist.deleteItem'),
+    description: t('tasks.checklist.deleteConfirm', { text: item.text }),
+    confirmLabel: t('common.delete'),
+    variant: 'destructive',
+  })
+  if (!confirmed) return
+
+  const itemId = item.id
   const removedIndex = localItems.value.findIndex((i) => i.id === itemId)
   if (removedIndex === -1) return
   const removedItem = localItems.value[removedIndex]
@@ -362,7 +494,16 @@ onUnmounted(() => {
         <div
           v-for="item in sortedItems"
           :key="item.id"
-          class="group flex items-center justify-between gap-3 p-2 rounded-lg hover:bg-muted/40 transition-colors border border-border/20 hover:border-border/60"
+          class="group relative flex items-center justify-between gap-3 p-2 rounded-lg transition-all border"
+          :class="
+            dragOverItemId === item.id
+              ? 'border-primary bg-primary/10 ring-1 ring-primary/40'
+              : 'border-border/20 hover:bg-muted/40 hover:border-border/60'
+          "
+          @dragenter="(e) => handleItemDragEnter(e, item.id)"
+          @dragover="(e) => handleItemDragOver(e, item.id)"
+          @dragleave="(e) => handleItemDragLeave(e, item.id)"
+          @drop="(e) => handleItemDrop(e, item)"
         >
           <div class="flex items-center gap-3 flex-1 min-w-0">
             <Checkbox
@@ -407,6 +548,18 @@ onUnmounted(() => {
             >
               {{ item.text }}
             </span>
+
+            <span
+              v-if="dragOverItemId === item.id"
+              class="inline-flex items-center gap-1 rounded-md bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary shrink-0 pointer-events-none"
+            >
+              <ImageIcon class="h-3 w-3" />
+              <span>{{ t('tasks.checklist.dropImageHere') }}</span>
+            </span>
+            <Loader2
+              v-else-if="uploadingItemId === item.id"
+              class="h-3.5 w-3.5 animate-spin text-primary shrink-0"
+            />
           </div>
 
           <!-- Các nút thao tác: Đính kèm ảnh + Xóa -->
@@ -417,6 +570,7 @@ onUnmounted(() => {
               type="button"
               class="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
               :title="t('tasks.checklist.attachImageForSubtask')"
+              :disabled="uploadingItemId === item.id"
               @click="itemFileInputRefs[item.id]?.click()"
             >
               <ImageIcon class="h-4 w-4" />
@@ -424,7 +578,7 @@ onUnmounted(() => {
             <input
               :ref="(el) => { itemFileInputRefs[item.id] = el as HTMLInputElement }"
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif"
               class="hidden"
               @change="(e) => handleItemImageUpload(e, item)"
             />
@@ -435,7 +589,7 @@ onUnmounted(() => {
               variant="ghost"
               size="icon"
               class="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
-              @click="handleDelete(item.id)"
+              @click="handleDelete(item)"
             >
               <Trash2 class="h-3.5 w-3.5" />
               <span class="sr-only">{{ t('tasks.checklist.deleteItem') }}</span>
@@ -453,8 +607,27 @@ onUnmounted(() => {
       {{ t('tasks.checklist.empty') }}
     </p>
 
-    <!-- Khối thêm mục việc mới: Luôn hiển thị rõ ràng ngay bên dưới danh sách subtasks -->
-    <div class="pt-3 pb-1 space-y-2 md:mt-auto shrink-0 border-t border-border/20 bg-background">
+    <!-- Khối thêm mục việc mới: Hỗ trợ kéo-thả hoặc dán ảnh trực tiếp -->
+    <div
+      class="pt-3 pb-1 space-y-2 md:mt-auto shrink-0 border-t transition-all rounded-lg"
+      :class="
+        isNewItemDragOver
+          ? 'border-2 border-dashed border-primary bg-primary/5 px-2.5 pb-2.5 ring-2 ring-primary/15'
+          : 'border-border/20 bg-background'
+      "
+      @dragenter="handleNewItemDragEnter"
+      @dragover="handleNewItemDragOver"
+      @dragleave="handleNewItemDragLeave"
+      @drop="handleNewItemDrop"
+    >
+      <div
+        v-if="isNewItemDragOver"
+        class="flex items-center justify-center gap-1.5 text-xs font-medium text-primary py-1 pointer-events-none"
+      >
+        <ImageIcon class="h-3.5 w-3.5" />
+        <span>{{ t('tasks.checklist.dropImageHere') }}</span>
+      </div>
+
       <!-- Preview ảnh cục bộ trước khi thêm việc (xem trước trực tiếp không cần mạng) -->
       <div
         v-if="localPreviewUrl"
@@ -495,6 +668,7 @@ onUnmounted(() => {
           class="h-8.5 text-xs sm:text-sm bg-background flex-1 rounded-lg shadow-xs"
           :disabled="isAdding"
           @keydown.enter.prevent="handleAddItem"
+          @paste="handleNewItemPaste"
         />
 
         <!-- Nút chọn ảnh việc con -->
@@ -502,7 +676,7 @@ onUnmounted(() => {
           type="button"
           class="h-8.5 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border/60 hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors cursor-pointer flex-shrink-0 text-xs font-medium shadow-xs"
           :class="{ 'border-primary text-primary bg-primary/5': Boolean(localPreviewUrl) }"
-          :title="t('tasks.checklist.attachImage')"
+          :title="`${t('tasks.checklist.attachImage')} (${t('tasks.checklist.dropImageHint')})`"
           :disabled="isAdding"
           @click="fileInputRef?.click()"
         >
@@ -512,7 +686,7 @@ onUnmounted(() => {
         <input
           ref="fileInputRef"
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp,image/gif"
           class="hidden"
           @change="handleFileSelected"
         />
@@ -529,6 +703,10 @@ onUnmounted(() => {
           <span>{{ t('tasks.checklist.add') }}</span>
         </Button>
       </div>
+
+      <p class="text-[11px] text-muted-foreground/75">
+        {{ t('tasks.checklist.dropImageHint') }}
+      </p>
 
       <p v-if="checklistError" class="text-xs text-destructive">
         {{ checklistError }}

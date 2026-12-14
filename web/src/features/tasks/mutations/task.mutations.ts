@@ -38,6 +38,7 @@ import type {
 
 function invalidateTaskRelated(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+  void queryClient.invalidateQueries({ queryKey: taskKeys.details() })
   void queryClient.invalidateQueries({ queryKey: ['agenda'] })
   void queryClient.invalidateQueries({ queryKey: ['reminders'] })
 }

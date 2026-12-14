@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -11,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
 import { useConfirmDialogState } from '@/composables/useConfirmDialog'
 
 const { t } = useI18n()
@@ -50,13 +50,14 @@ const resolvedCancelLabel = computed(() => state.cancelLabel || t('common.cancel
         >
           {{ resolvedCancelLabel }}
         </AlertDialogCancel>
-        <AlertDialogAction
+        <Button
+          type="button"
           :variant="state.mode === 'confirm' ? state.variant : 'default'"
           class="cursor-pointer"
           @click="onConfirm"
         >
           {{ resolvedConfirmLabel }}
-        </AlertDialogAction>
+        </Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>

@@ -35,3 +35,51 @@ export function resolveImageUrl(url?: string | null): string {
   }
   return url
 }
+
+const SUPPORTED_RASTER_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+])
+
+const SUPPORTED_RASTER_EXT = /\.(jpe?g|png|webp|gif)$/i
+
+export function isSupportedRasterImage(file: File | null | undefined): file is File {
+  if (!file) return false
+  const mime = (file.type || '').toLowerCase()
+  if (mime) {
+    return SUPPORTED_RASTER_MIMES.has(mime)
+  }
+  return SUPPORTED_RASTER_EXT.test(file.name || '')
+}
+
+export function hasDraggedFiles(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  if (!types) return false
+  return Array.from(types).includes('Files')
+}
+
+export function extractImageFromDataTransfer(
+  dataTransfer: DataTransfer | null | undefined,
+): { file: File | null; hadFiles: boolean } {
+  if (!dataTransfer) return { file: null, hadFiles: false }
+  const files = Array.from(dataTransfer.files || [])
+  if (files.length > 0) {
+    return {
+      file: files.find((f) => isSupportedRasterImage(f)) ?? null,
+      hadFiles: true,
+    }
+  }
+  const items = Array.from(dataTransfer.items || []).filter((item) => item.kind === 'file')
+  if (items.length > 0) {
+    for (const item of items) {
+      const f = item.getAsFile()
+      if (isSupportedRasterImage(f)) {
+        return { file: f, hadFiles: true }
+      }
+    }
+    return { file: null, hadFiles: true }
+  }
+  return { file: null, hadFiles: false }
+}

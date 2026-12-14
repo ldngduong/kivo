@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -14,7 +14,22 @@ import {
   Repeat,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import TaskFormDialog from '@/features/tasks/components/TaskFormDialog.vue'
+import ReminderFormDialog from '@/features/reminders/components/ReminderFormDialog.vue'
+import { getTask, listBoards, listLabels } from '@/features/tasks/api/tasks.api'
+import { listBookmarks } from '@/features/bookmarks/api/bookmarks.api'
+import { taskKeys } from '@/features/tasks/queries/task.keys'
+import { bookmarkKeys } from '@/features/bookmarks/queries/bookmark.keys'
+import {
+  useArchiveTask,
+  useDeleteTask,
+  useUpdateTask,
+} from '@/features/tasks/mutations/task.mutations'
+import { useCreateReminder } from '@/features/reminders/mutations/reminder.mutations'
+import { useWorkspaceStore } from '@/stores/workspace.store'
 import { getApiErrorMessage } from '@/lib/api/api-error'
+import type { TaskDto, TaskPriority } from '@/features/tasks/types/task.types'
+import type { CreateReminderInput, UpdateReminderInput } from '@/features/reminders/types/reminder.types'
 import {
   completeAgendaTask,
   getAgenda,
@@ -26,15 +41,92 @@ import {
 const { t, locale } = useI18n()
 const router = useRouter()
 const queryClient = useQueryClient()
+const workspaceStore = useWorkspaceStore()
 
 const selectedWorkspaceId = ref<string>('all')
 const busyIds = ref<Set<string>>(new Set())
 const actionError = ref('')
 
+// State modal xem / sửa chi tiết Task ngay tại trang Hôm nay
+const isTaskDialogOpen = ref(false)
+const loadingTaskId = ref<string | null>(null)
+const activeTaskId = ref<string>('')
+const activeTaskWorkspaceId = ref<string>('')
+const activeTaskFallback = ref<TaskDto | null>(null)
+let openTaskSeq = 0
+
+// State modal tạo nhắc hẹn từ chi tiết Task
+const isReminderDialogOpen = ref(false)
+const reminderTargetTask = ref<TaskDto | null>(null)
+
+const updateTaskMutation = useUpdateTask()
+const deleteTaskMutation = useDeleteTask()
+const archiveTaskMutation = useArchiveTask()
+const createReminderMutation = useCreateReminder()
+
 const { data: agenda, isLoading, isFetching, isError, refetch } = useQuery({
   queryKey: computed(() => ['agenda', selectedWorkspaceId.value]),
   queryFn: () => getAgenda(selectedWorkspaceId.value === 'all' ? undefined : selectedWorkspaceId.value),
 })
+
+const taskContextEnabled = computed(
+  () => isTaskDialogOpen.value && Boolean(activeTaskId.value) && Boolean(activeTaskWorkspaceId.value),
+)
+
+const { data: activeTaskLive } = useQuery({
+  queryKey: computed(() => taskKeys.detail(activeTaskWorkspaceId.value, activeTaskId.value)),
+  queryFn: () => getTask(activeTaskId.value),
+  enabled: taskContextEnabled,
+})
+
+const selectedTask = computed<TaskDto | null>(
+  () => activeTaskLive.value ?? activeTaskFallback.value,
+)
+
+const { data: workspaceBoards } = useQuery({
+  queryKey: computed(() => taskKeys.boards(activeTaskWorkspaceId.value)),
+  queryFn: listBoards,
+  enabled: taskContextEnabled,
+})
+
+const { data: workspaceLabels } = useQuery({
+  queryKey: computed(() => taskKeys.labels(activeTaskWorkspaceId.value)),
+  queryFn: listLabels,
+  enabled: taskContextEnabled,
+})
+
+const bookmarkParams = { page: 1, limit: 100 }
+const { data: workspaceBookmarksRes } = useQuery({
+  queryKey: computed(() => bookmarkKeys.list(activeTaskWorkspaceId.value, bookmarkParams)),
+  queryFn: () => listBookmarks(bookmarkParams),
+  enabled: taskContextEnabled,
+})
+
+const activeBoardColumns = computed(() => {
+  const bId = selectedTask.value?.boardId
+  const boards = workspaceBoards.value || []
+  const matched = bId ? boards.find((b) => b.id === bId) : boards[0]
+  return matched?.columns || []
+})
+
+watch(isTaskDialogOpen, (open) => {
+  if (!open) {
+    activeTaskId.value = ''
+    activeTaskWorkspaceId.value = ''
+    activeTaskFallback.value = null
+  }
+})
+
+watch(
+  () => workspaceStore.currentWorkspaceId,
+  (wsId) => {
+    if (isTaskDialogOpen.value && activeTaskWorkspaceId.value && wsId !== activeTaskWorkspaceId.value) {
+      isTaskDialogOpen.value = false
+      isReminderDialogOpen.value = false
+      reminderTargetTask.value = null
+    }
+  },
+)
 
 const workspaces = computed(() => agenda.value?.workspaces ?? [])
 const overdueTasks = computed(() => agenda.value?.overdueTasks ?? [])
@@ -73,10 +165,166 @@ function markBusy(id: string, busy: boolean) {
   busyIds.value = next
 }
 
-function openTask(task: AgendaTaskDto) {
-  void router.push(
-    `/tasks?workspaceId=${encodeURIComponent(task.workspaceId)}&taskId=${encodeURIComponent(task.id)}`,
+async function openTask(task: AgendaTaskDto) {
+  const seq = ++openTaskSeq
+  actionError.value = ''
+  loadingTaskId.value = task.id
+
+  // Đảm bảo mọi thao tác bên trong modal (checklist, đính kèm, nhãn, nhắc hẹn...)
+  // gọi đúng workspace của task mà không chuyển trang khỏi /today
+  if (task.workspaceId && workspaceStore.currentWorkspaceId !== task.workspaceId) {
+    workspaceStore.switchWorkspace(task.workspaceId, false)
+  }
+
+  try {
+    const [detail] = await Promise.all([
+      queryClient.fetchQuery({
+        queryKey: taskKeys.detail(task.workspaceId, task.id),
+        queryFn: () => getTask(task.id),
+        staleTime: 0,
+      }),
+      queryClient.ensureQueryData({
+        queryKey: taskKeys.boards(task.workspaceId),
+        queryFn: listBoards,
+      }),
+    ])
+    if (seq !== openTaskSeq) return
+    activeTaskWorkspaceId.value = task.workspaceId
+    activeTaskId.value = detail.id
+    activeTaskFallback.value = detail
+    isTaskDialogOpen.value = true
+  } catch (err) {
+    if (seq === openTaskSeq) {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    }
+  } finally {
+    if (seq === openTaskSeq) {
+      loadingTaskId.value = null
+    }
+  }
+}
+
+async function handleTaskFormSubmit(
+  values: {
+    title: string
+    description?: string | null
+    imageUrl?: string | null
+    columnId: string
+    priority: TaskPriority
+    dueAt?: string | null
+    recurrenceRule?: string | null
+    recurrenceAnchor?: 'DUE_DATE' | 'COMPLETION_DATE' | null
+    labelIds: string[]
+    bookmarkIds: string[]
+  },
+  callbacks?: {
+    onSuccess?: () => void
+    onError?: (error: unknown) => void
+  },
+) {
+  const target = selectedTask.value
+  if (!target) return
+  try {
+    const updated = await updateTaskMutation.mutateAsync({
+      id: target.id,
+      input: {
+        title: values.title,
+        description: values.description,
+        imageUrl: values.imageUrl,
+        columnId: values.columnId,
+        priority: values.priority,
+        dueAt: values.dueAt,
+        recurrenceRule: values.recurrenceRule,
+        recurrenceAnchor: values.recurrenceAnchor,
+        labelIds: values.labelIds,
+        bookmarkIds: values.bookmarkIds,
+      },
+    })
+    activeTaskFallback.value = updated
+    if (activeTaskWorkspaceId.value) {
+      queryClient.setQueryData(taskKeys.detail(activeTaskWorkspaceId.value, updated.id), updated)
+    }
+    callbacks?.onSuccess?.()
+  } catch (err) {
+    callbacks?.onError?.(err)
+  }
+}
+
+function handleToggleTaskInDialog(task: TaskDto) {
+  actionError.value = ''
+  updateTaskMutation.mutate(
+    {
+      id: task.id,
+      input: { isCompleted: !task.isCompleted },
+    },
+    {
+      onSuccess: (updated) => {
+        activeTaskFallback.value = updated
+        if (activeTaskWorkspaceId.value) {
+          queryClient.setQueryData(taskKeys.detail(activeTaskWorkspaceId.value, updated.id), updated)
+        }
+      },
+      onError: (err) => {
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
   )
+}
+
+function handleUpdateTaskImage(taskId: string, imageUrl: string | null) {
+  actionError.value = ''
+  updateTaskMutation.mutate(
+    {
+      id: taskId,
+      input: { imageUrl },
+    },
+    {
+      onSuccess: (updated) => {
+        activeTaskFallback.value = updated
+        if (activeTaskWorkspaceId.value) {
+          queryClient.setQueryData(taskKeys.detail(activeTaskWorkspaceId.value, updated.id), updated)
+        }
+      },
+      onError: (err) => {
+        actionError.value = getApiErrorMessage(err, t('common.error'))
+      },
+    },
+  )
+}
+
+function handleArchiveTask(taskId: string) {
+  actionError.value = ''
+  archiveTaskMutation.mutate(taskId, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
+}
+
+function handleDeleteTask(taskId: string) {
+  actionError.value = ''
+  deleteTaskMutation.mutate(taskId, {
+    onError: (err) => {
+      actionError.value = getApiErrorMessage(err, t('common.error'))
+    },
+  })
+}
+
+function openReminderForTask(task: TaskDto) {
+  reminderTargetTask.value = task
+  isReminderDialogOpen.value = true
+}
+
+async function handleCreateTaskReminder(
+  payload: CreateReminderInput | UpdateReminderInput,
+  callbacks: { onSuccess: () => void; onError: (err: unknown) => void },
+) {
+  try {
+    await createReminderMutation.mutateAsync(payload as CreateReminderInput)
+    callbacks.onSuccess()
+  } catch (err) {
+    callbacks.onError(err)
+  }
 }
 
 function openReminder(rem: AgendaReminderDto) {
@@ -219,9 +467,12 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
                 </div>
               </div>
             </div>
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0" :class="priorityClasses[task.priority]">
-              {{ priorityLabel(task.priority) }}
-            </span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <Loader2 v-if="loadingTaskId === task.id" class="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="priorityClasses[task.priority]">
+                {{ priorityLabel(task.priority) }}
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -262,9 +513,12 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
                 </div>
               </div>
             </div>
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0" :class="priorityClasses[task.priority]">
-              {{ priorityLabel(task.priority) }}
-            </span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <Loader2 v-if="loadingTaskId === task.id" class="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="priorityClasses[task.priority]">
+                {{ priorityLabel(task.priority) }}
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -304,9 +558,12 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
                 </div>
               </div>
             </div>
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0" :class="priorityClasses[task.priority]">
-              {{ priorityLabel(task.priority) }}
-            </span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <Loader2 v-if="loadingTaskId === task.id" class="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="priorityClasses[task.priority]">
+                {{ priorityLabel(task.priority) }}
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -361,5 +618,38 @@ async function handleSnooze(rem: AgendaReminderDto, preset: '1h' | 'tomorrow_mor
         </div>
       </section>
     </div>
+
+    <!-- Modal Xem / Sửa chi tiết Task ngay tại trang Hôm nay -->
+    <TaskFormDialog
+      v-model:open="isTaskDialogOpen"
+      :columns="activeBoardColumns"
+      :labels="workspaceLabels || []"
+      :workspace-bookmarks="workspaceBookmarksRes?.data || []"
+      :default-column-id="selectedTask?.columnId"
+      :task-to-edit="selectedTask"
+      :is-submitting="updateTaskMutation.isPending.value"
+      @submit="handleTaskFormSubmit"
+      @delete="handleDeleteTask"
+      @archive="handleArchiveTask"
+      @toggle-complete="handleToggleTaskInDialog"
+      @add-reminder="openReminderForTask"
+      @update-image="handleUpdateTaskImage"
+    />
+
+    <!-- Modal Tạo Nhắc Hẹn nhanh từ chi tiết Task -->
+    <ReminderFormDialog
+      v-model:open="isReminderDialogOpen"
+      :preset-target="
+        reminderTargetTask
+          ? {
+              targetType: 'TASK',
+              targetId: reminderTargetTask.id,
+              title: reminderTargetTask.title.slice(0, 160),
+            }
+          : null
+      "
+      :is-submitting="createReminderMutation.isPending.value"
+      @submit="handleCreateTaskReminder"
+    />
   </div>
 </template>

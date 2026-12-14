@@ -29,7 +29,13 @@ import TaskDetailView from './TaskDetailView.vue'
 import TaskDueDatePicker from './TaskDueDatePicker.vue'
 import TaskCoverLightbox from './TaskCoverLightbox.vue'
 import { createTaskSchema } from '../schemas/task.schema'
-import { formatColumnName, resolveImageUrl } from '../utils/task.utils'
+import {
+  extractImageFromDataTransfer,
+  formatColumnName,
+  hasDraggedFiles,
+  isSupportedRasterImage,
+  resolveImageUrl,
+} from '../utils/task.utils'
 import { uploadImage } from '@/lib/api/storage.api'
 import { getApiErrorMessage } from '@/lib/api/api-error'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -244,16 +250,63 @@ watch(
   },
 )
 
-function handleFormCoverSelect(event: Event) {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file) return
+const isFormCoverDragOver = ref(false)
+let formCoverDragDepth = 0
 
+function applyFormCoverFile(file: File) {
+  if (!isSupportedRasterImage(file)) {
+    formCoverError.value = t('tasks.form.invalidImageType')
+    return
+  }
   formCoverError.value = ''
   clearFormCoverLocal()
   formCoverFile.value = file
   formLocalCoverUrl.value = URL.createObjectURL(file)
+}
+
+function handleFormCoverSelect(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
   target.value = ''
+  if (!file) return
+  applyFormCoverFile(file)
+}
+
+function handleFormCoverDragEnter(event: DragEvent) {
+  if (!hasDraggedFiles(event)) return
+  event.preventDefault()
+  formCoverDragDepth += 1
+  isFormCoverDragOver.value = true
+}
+
+function handleFormCoverDragOver(event: DragEvent) {
+  if (!hasDraggedFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  isFormCoverDragOver.value = true
+}
+
+function handleFormCoverDragLeave(event: DragEvent) {
+  if (!isFormCoverDragOver.value) return
+  event.preventDefault()
+  formCoverDragDepth = Math.max(0, formCoverDragDepth - 1)
+  if (formCoverDragDepth === 0) {
+    isFormCoverDragOver.value = false
+  }
+}
+
+function handleFormCoverDrop(event: DragEvent) {
+  event.preventDefault()
+  formCoverDragDepth = 0
+  isFormCoverDragOver.value = false
+  const { file, hadFiles } = extractImageFromDataTransfer(event.dataTransfer)
+  if (file) {
+    applyFormCoverFile(file)
+  } else if (hadFiles) {
+    formCoverError.value = t('tasks.form.invalidImageType')
+  }
 }
 
 function handleRemoveFormCover() {
@@ -416,28 +469,51 @@ onUnmounted(() => {
               <p v-if="errors.title" class="text-xs text-destructive">{{ errors.title }}</p>
             </div>
 
-            <div class="space-y-1.5">
+            <div
+              class="space-y-1.5"
+              @dragenter="handleFormCoverDragEnter"
+              @dragover="handleFormCoverDragOver"
+              @dragleave="handleFormCoverDragLeave"
+              @drop="handleFormCoverDrop"
+            >
               <Label class="text-xs font-medium">{{ t('tasks.form.coverLabel') }}</Label>
 
               <div
                 v-if="formLocalCoverUrl || imageUrl"
-                class="flex items-center gap-3 p-2 rounded-lg border border-border/50 bg-muted/20"
+                class="flex items-center gap-3 p-2 rounded-lg border transition-all"
+                :class="
+                  isFormCoverDragOver
+                    ? 'border-primary bg-primary/10 ring-2 ring-primary/20'
+                    : 'border-border/50 bg-muted/20'
+                "
               >
                 <img
                   :src="formLocalCoverUrl || resolveImageUrl(imageUrl)"
                   alt="Cover Preview"
-                  class="w-16 h-12 object-cover rounded-md border border-border/40 shadow-xs"
+                  class="w-16 h-12 object-cover rounded-md border border-border/40 shadow-xs shrink-0"
                 />
-                <div class="flex-1 min-w-0 text-xs">
+                <div class="flex-1 min-w-0 text-xs space-y-0.5">
                   <span class="text-foreground truncate block font-medium">
                     {{ formCoverFile ? formCoverFile.name : t('tasks.form.coverLabel') }}
+                  </span>
+                  <span class="text-[11px] text-muted-foreground block truncate">
+                    {{ isFormCoverDragOver ? t('tasks.form.dropCoverReplace') : t('tasks.form.dropCoverHint') }}
                   </span>
                 </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  class="text-destructive hover:bg-destructive/10 h-7 px-2 text-xs rounded-md"
+                  class="h-7 px-2 text-xs rounded-md shrink-0"
+                  @click="formCoverFileInputRef?.click()"
+                >
+                  <Upload class="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="text-destructive hover:bg-destructive/10 h-7 px-2 text-xs rounded-md shrink-0"
                   @click="handleRemoveFormCover"
                 >
                   <X class="h-3.5 w-3.5 mr-1" />
@@ -445,13 +521,41 @@ onUnmounted(() => {
                 </Button>
               </div>
 
-              <div v-else class="flex items-center gap-2">
+              <div
+                v-else
+                class="rounded-lg border border-dashed p-3 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                :class="
+                  isFormCoverDragOver
+                    ? 'border-primary bg-primary/10 ring-2 ring-primary/20'
+                    : 'border-border/60 hover:bg-muted/30'
+                "
+                @click="formCoverFileInputRef?.click()"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div
+                    class="p-1.5 rounded-md shrink-0 transition-colors"
+                    :class="isFormCoverDragOver ? 'bg-primary/15 text-primary' : 'bg-muted/60 text-muted-foreground'"
+                  >
+                    <Upload class="h-4 w-4" />
+                  </div>
+                  <div class="min-w-0">
+                    <p
+                      class="text-xs font-medium truncate"
+                      :class="isFormCoverDragOver ? 'text-primary' : 'text-foreground'"
+                    >
+                      {{ isFormCoverDragOver ? t('tasks.form.dropCoverReplace') : t('tasks.form.dropCoverHint') }}
+                    </p>
+                    <p class="text-[11px] text-muted-foreground">
+                      {{ t('tasks.form.supportedFormats') }}
+                    </p>
+                  </div>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  class="h-8.5 text-xs gap-1.5 rounded-lg"
-                  @click="formCoverFileInputRef?.click()"
+                  class="h-8 text-xs gap-1.5 rounded-lg shrink-0"
+                  @click.stop="formCoverFileInputRef?.click()"
                 >
                   <Upload class="h-3.5 w-3.5" />
                   <span>{{ t('tasks.form.uploadCover') }}</span>
